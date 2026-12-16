@@ -34,6 +34,18 @@ from . import neural, normalize
 from .exceptions import SofaScoreError
 
 DEFAULT_ITERATIONS = 50_000
+# Dos factores independientes Gamma(8, 1/8) elevados a 0,7.
+CORNER_POWER = 0.7
+CORNER_TEMPO_MEAN = (
+    math.gamma(8 + CORNER_POWER) / (math.gamma(8) * 8**CORNER_POWER)
+) ** 2
+
+# Análogo para las dos intensidades Gamma(10, 1/10) de tarjetas.
+CARD_POWER = 0.8
+CARD_INTENSITY_MEAN = (
+    math.gamma(10 + CARD_POWER) / (math.gamma(10) * 10**CARD_POWER)
+) ** 2
+
 MIN_ITERATIONS = 1_000
 MAX_ITERATIONS = 500_000
 
@@ -1118,14 +1130,14 @@ def run_simulation(
         goals = _beta_binomial(
             rng, on_target, block["conversion"], concentration=35.0
         )
-        corner_factor = (match_tempo ** 0.7) * (tempo ** 0.7)
+        corner_factor = (match_tempo ** CORNER_POWER) * (tempo ** CORNER_POWER)
         corners = _negative_binomial(
             rng,
             block["corners"] * remaining,
             block["dispersion"]["corners"],
             corner_factor,
         )
-        card_factor = (match_intensity ** 0.8) * (intensity ** 0.8)
+        card_factor = (match_intensity ** CARD_POWER) * (intensity ** CARD_POWER)
         cards = _negative_binomial(
             rng,
             block["cards"] * remaining,
@@ -1408,34 +1420,47 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
     home_model = result.model["home"]
     away_model = result.model["away"]
 
-    def team_expected(prefix: str, opponent_prefix: str) -> Dict[str, Any]:
-        return {
-            "goals_for": round(float(np.mean(samples[f"{prefix}_goals"])), 2),
-            "goals_against": round(float(np.mean(samples[f"{opponent_prefix}_goals"])), 2),
-            "corners": round(float(np.mean(samples[f"{prefix}_corners"])), 2),
-            "cards": round(float(np.mean(samples[f"{prefix}_cards"])), 2),
-            "shots": round(float(np.mean(samples[f"{prefix}_shots"])), 2),
-            "shots_on_target": round(
-                float(np.mean(samples[f"{prefix}_shots_on_target"])), 2
-            ),
-            "fouls": round(float(np.mean(samples[f"{prefix}_fouls"])), 2),
-            "saves": round(float(np.mean(samples[f"{prefix}_saves"])), 2),
+    # Medias analíticas de las mismas distribuciones que usa run_simulation.
+    # Así el pronóstico puntual no depende de la semilla ni del tamaño del lote.
+    state = live_state(result.analysis)
+    remaining = state["remaining"] if state else 1.0
+    expected = {}
+    for side in ("home", "away"):
+        block = result.model[side]
+        current = state["stats"][side] if state else {}
+        goals = state["current"][side] if state else 0
+        targets = remaining * block["shots"] * block["shots_on_target_p"]
+        values = {
+            key: current.get(key, 0) + remaining * block[key]
+            for key in ("shots", "fouls")
         }
+        values["cards"] = current.get("cards", 0) + (
+            remaining * block["cards"] * CARD_INTENSITY_MEAN
+        )
+        values["shots_on_target"] = current.get("shots_on_target", 0) + targets
+        values["goals_for"] = goals + targets * block["conversion"]
+        values["corners"] = current.get("corners", 0) + (
+            remaining * block["corners"] * CORNER_TEMPO_MEAN
+        )
+        expected[side] = values
 
-    expected_home = team_expected("home", "away")
-    expected_away = team_expected("away", "home")
+    for side, rival in (("home", "away"), ("away", "home")):
+        other = expected[rival]
+        expected[side]["goals_against"] = other["goals_for"]
+        saves = other["shots_on_target"] - other["goals_for"]
+        if state and state["stats"][rival]["shots_on_target"] < state["current"][rival]:
+            # Con estadísticas en vivo incompletas el simulador trunca a cero.
+            saves = float(np.mean(samples[f"{side}_saves"]))
+        expected[side]["saves"] = saves
 
     totals_mean = {
-        "goals": round(float(np.mean(samples["total_goals"])), 2),
-        "corners": round(float(np.mean(samples["total_corners"])), 2),
-        "cards": round(float(np.mean(samples["total_cards"])), 2),
-        "shots": round(float(np.mean(samples["total_shots"])), 2),
-        "shots_on_target": round(
-            float(np.mean(samples["total_shots_on_target"])), 2
-        ),
-        "fouls": round(float(np.mean(samples["total_fouls"])), 2),
-        "saves": round(float(np.mean(samples["total_saves"])), 2),
+        ("goals" if key == "goals_for" else key): round(value + expected["away"][key], 2)
+        for key, value in expected["home"].items() if key != "goals_against"
     }
+    expected_home, expected_away = [
+        {key: round(value, 2) for key, value in expected[side].items()}
+        for side in ("home", "away")
+    ]
 
     totals_percentiles = {
         key: _percentiles(samples[f"total_{key}"])

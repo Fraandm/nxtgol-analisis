@@ -432,6 +432,25 @@ class SimulationTests(unittest.TestCase):
                     values["over"] + values["under"], 1.0, places=6
                 )
 
+    def test_expected_values_are_seed_independent(self):
+        for actual in (None, {"status": "live", "minute": 60, "score": "1-0",
+                              "home": {"shots": 5, "shots_on_target": 2}}):
+            analysis = dict(ANALYSIS, actual=actual)
+            first = simulation.simulate_match(analysis, iterations=1000, seed=7)
+            second = simulation.simulate_match(analysis, iterations=2000, seed=8)
+            self.assertEqual(first["totals"]["mean"], second["totals"]["mean"])
+            for side in ("home", "away"):
+                self.assertEqual(first["teams"][side]["expected"],
+                                 second["teams"][side]["expected"])
+
+    def test_expected_values_follow_sampling_distribution(self):
+        result = simulation.run_simulation(ANALYSIS, iterations=50000, seed=84)
+        totals = result.summary()["totals"]["mean"]
+        for key, mean in totals.items():
+            draws = result.samples["total_" + key]
+            self.assertAlmostEqual(mean, draws.mean(),
+                                   delta=0.005 + 5 * draws.std() / np.sqrt(len(draws)))
+
     def test_totals_match_home_plus_away(self):
         totals = self.summary["totals"]["mean"]
         home = self.summary["teams"]["home"]["expected"]

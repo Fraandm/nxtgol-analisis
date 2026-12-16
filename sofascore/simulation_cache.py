@@ -82,6 +82,7 @@ def fingerprint(
         )
     payload = {
         "version": __version__,
+        "analytic_means": 1,
         "neural_model": neural.model_version(),
         "match_id": match.get("id"),
         "start_timestamp": match.get("start_timestamp"),
