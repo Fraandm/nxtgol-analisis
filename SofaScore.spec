@@ -61,7 +61,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='SofaScore',
+    name='SofaScoreEngine',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

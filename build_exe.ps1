@@ -47,12 +47,9 @@ Write-Host "Compilando SofaScore.exe..."
 & $python @pythonArgs -m PyInstaller --noconfirm --clean SofaScore.spec
 if ($LASTEXITCODE -ne 0) { throw "Fallo PyInstaller. Se conserva el ejecutable previo." }
 
-if (Test-Path "SofaScore.exe") {
-    Remove-Item "SofaScore.exe" -Force
-}
-Copy-Item "dist\SofaScore.exe" "SofaScore.exe" -Force
-Remove-Item -Recurse -Force "build", "dist"
-
-Write-Host ""
+Write-Host "Compilando cliente Rust / Tauri..."
+& cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+if ($LASTEXITCODE -ne 0) { throw "Fallo Cargo. Se conserva el ejecutable previo." }
+$client = Join-Path $PSScriptRoot "src-tauri/target/release/sofascore-desktop.exe"
+Copy-Item -LiteralPath $client -Destination "SofaScore.exe" -Force
 Write-Host "Listo: $(Join-Path $PSScriptRoot 'SofaScore.exe')"
-Write-Host "Puedes abrirlo con doble clic desde el Explorador de Windows."
