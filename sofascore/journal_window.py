@@ -50,7 +50,7 @@ class JournalWindow(tk.Toplevel):
         ).pack(side="left")
         ttk.Label(
             header,
-            text="Historial local y acierto del modelo",
+            text="Métricas de pronósticos previos al inicio",
             style="Small.TLabel",
         ).pack(side="left", padx=(10, 0))
         ttk.Button(header, text="Cerrar", command=self.destroy).pack(side="right")
@@ -67,7 +67,7 @@ class JournalWindow(tk.Toplevel):
         for index, (key, title, color) in enumerate(
             (
                 ("total", "PREDICCIONES", palette["accent"]),
-                ("resolved", "RESUELTAS", palette["good"]),
+                ("resolved", "PREVIAS EVALUADAS", palette["good"]),
                 ("accuracy", "ACIERTO 1X2", palette["good"]),
                 ("brier", "BRIER", palette["warn"]),
                 ("mae", "MAE GOLES", palette["accent2"]),
@@ -157,7 +157,7 @@ class JournalWindow(tk.Toplevel):
 
     def refresh(self) -> None:
         self.predictions = self.store.list_predictions(limit=1000)
-        metrics = self.store.accuracy()
+        metrics = self.store.accuracy()["prematch"]
         self.metric_vars["total"].set(str(len(self.predictions)))
         self.metric_vars["resolved"].set(str(metrics["total"]))
         self.metric_vars["accuracy"].set(
@@ -199,6 +199,7 @@ class JournalWindow(tk.Toplevel):
                 "empate": float(prediction.get("prob_draw") or 0.0),
                 "visitante": float(prediction.get("prob_away") or 0.0),
             }
+            valid = HistoryStore._valid_probs(list(probs.values()))
             pick_key = max(probs, key=probs.get)
             pick = {
                 "local": prediction.get("home_name") or "Local",
@@ -225,6 +226,8 @@ class JournalWindow(tk.Toplevel):
                 if actual_side
                 else "Pendiente"
             )
+            if not valid or (resolved and not actual_side):
+                hit = "Sin evaluar"
             self.tree.insert(
                 "",
                 "end",
@@ -237,8 +240,8 @@ class JournalWindow(tk.Toplevel):
                     prediction.get("tournament") or "",
                     f"{prediction.get('home_name') or 'Local'} vs "
                     f"{prediction.get('away_name') or 'Visitante'}",
-                    pick,
-                    f"{probs[pick_key] * 100:.0f}%",
+                    pick if valid else "—",
+                    f"{probs[pick_key] * 100:.0f}%" if valid else "—",
                     prediction.get("actual_score") or "—",
                     hit,
                 ),
