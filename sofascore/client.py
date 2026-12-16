@@ -133,6 +133,13 @@ class _SessionPool:
         try:
             from curl_cffi import requests as curl_requests
         except ImportError as exc:  # pragma: no cover - depende del entorno
+            if getattr(sys, "frozen", False):
+                raise SofaScoreError(
+                    f"No se pudo cargar curl_cffi en el ejecutable ({exc}). "
+                    "Reinstala la versión más reciente de SofaScore."
+                ) from exc
+            if exc.name != "curl_cffi":
+                raise SofaScoreError(f"Error al cargar curl_cffi: {exc}") from exc
             raise SofaScoreError(
                 "Falta la dependencia 'curl_cffi'. Instálala con:\n"
                 "    pip install -r requirements.txt\n"
