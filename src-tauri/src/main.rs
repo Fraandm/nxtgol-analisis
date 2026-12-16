@@ -120,7 +120,7 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
         .skip(1)
         .filter(|a| a != "--smoke-test")
         .collect();
-    let mut cmd = Command::new(engine);
+    let mut cmd = Command::new(&engine);
     cmd.args(&args).creation_flags(0x08000000);
     if args.iter().any(|a| {
         matches!(
@@ -134,6 +134,9 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
     if smoke {
         cmd.env("LOCALAPPDATA", tmp.path()).args(["--port", "0"]);
         env::set_var("WEBVIEW2_USER_DATA_FOLDER", tmp.path().join("webview"));
+    }
+    if !smoke {
+        cmd.env("SOFASCORE_DESKTOP_EXE", env::current_exe()?);
     }
     let job = Job::new()?;
     let mut child = cmd
@@ -170,6 +173,20 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
     }
     drop(job);
     child.wait()?;
+    let marker = ready.with_extension("update");
+    if !smoke && result.is_ok() && marker.is_file() {
+        let worker = std::path::PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?)
+            .join("sofascore-gui/updates/worker.exe");
+        // El instalador debe sobrevivir al Job y a la limpieza del motor temporal.
+        let mut file = tempfile::NamedTempFile::new_in(worker.parent().unwrap())?;
+        file.write_all(ENGINE)?;
+        drop(file.persist(&worker)?);
+        Command::new(worker)
+            .env("SOFASCORE_UPDATE_TARGET", env::current_exe()?)
+            .env("SOFASCORE_UPDATE_TICKET", fs::read_to_string(marker)?)
+            .creation_flags(0x08000000)
+            .spawn()?;
+    }
     if smoke {
         // WebView2 libera los archivos de su perfil unos instantes después.
         let profile = tmp.path().join("webview");
