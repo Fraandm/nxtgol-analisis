@@ -18,6 +18,8 @@ if (-not $SkipExe) {
     if ($LASTEXITCODE -ne 0) {
         throw "Fallo al compilar SofaScore.exe."
     }
+} else {
+    & "$PSScriptRoot\tools\sync_portable.ps1" -AllowExisting
 }
 
 $appExe = Join-Path $PSScriptRoot "SofaScore.exe"
