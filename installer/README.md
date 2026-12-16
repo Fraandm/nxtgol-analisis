@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
 
 El script:
 
-1. Compila `SofaScore.exe` con PyInstaller (se puede omitir con `-SkipExe`).
+1. Compila `SofaScore.exe` con PyInstaller y Rust/Tauri 2 (se puede omitir con `-SkipExe`).
 2. Lee la versión desde `sofascore/__init__.py`.
 3. Genera `dist-installer/SofaScore-Setup-<versión>.exe`.
 4. Crea `dist-installer/SHA256SUMS.txt`.
@@ -46,6 +46,6 @@ instalador en Windows cuando se publica un tag `v*`, y adjunta el instalador y
 las sumas SHA-256 a la release de GitHub.
 
 ```bash
-git tag v1.18.0
-git push origin v1.18.0
+git tag v2.0.0
+git push origin v2.0.0
 ```

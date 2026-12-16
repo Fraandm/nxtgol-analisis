@@ -25,7 +25,9 @@ Para regenerar el ejecutable después de modificar el código:
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 ```
 
-El script instala PyInstaller si hace falta y deja el nuevo `SofaScore.exe` en la raíz del proyecto.
+La versión 2.0 para Windows requiere Rust estable con Cargo, las herramientas de C++ de Visual Studio, Windows SDK y las dependencias de `requirements.txt` para compilar. El script empaqueta Python con PyInstaller y compila el cliente Tauri 2 con Cargo. El ejecutable resultante incluye el motor y el modelo. Para usarlo solo hace falta WebView2. El instalador descarga el runtime de Microsoft si no está disponible.
+
+El modo `SofaScore.exe --smoke-test` inicia una ventana oculta con datos temporales y comprueba el servidor, el modelo, el cuaderno y la carga de la interfaz. Devuelve 0 si termina correctamente.
 
 ### Instalador
 
@@ -138,7 +140,7 @@ Los IDs (`team_id`, `tournament_id`, `event_id`, `player_id`, `season`) aparecen
 
 ## Interfaz web local (predeterminada)
 
-La aplicación usa una interfaz **HTML5 + CSS + JavaScript** servida por un servidor local en `127.0.0.1`. En Windows, `SofaScore.exe` abre esa interfaz en una ventana de Microsoft Edge en modo aplicación, sin barra de direcciones ni pestañas. No necesita Python instalado ni un servidor externo. Si Edge no está disponible, se abre en el navegador predeterminado.
+La aplicación usa una interfaz **HTML5 + CSS + JavaScript** servida por un servidor local en `127.0.0.1`. En Windows, `SofaScore.exe` abre una ventana nativa de Tauri 2 con WebView2. El cliente Rust inicia su propio servidor local y lo cierra al salir. El historial y las preferencias permanecen en `%LOCALAPPDATA%\sofascore-gui`. Las versiones anteriores y los modos clásico y web usan esa misma carpeta.
 
 La interfaz clásica de Tkinter sigue incluida como respaldo: se abre con `SofaScore.exe --classic` o `python -m sofascore gui`. Comparte la misma base de datos, preferencias, análisis, simulación y modelo.
 
@@ -151,7 +153,7 @@ python -m sofascore.webapp
 # Elegir puerto
 python -m sofascore.webapp --port 9000
 
-# Abrir en el navegador predeterminado en vez de la ventana Edge
+# Abrir en el navegador predeterminado en vez del cliente de escritorio
 python -m sofascore.webapp --browser
 
 # Solo servidor, sin abrir ventana (útil para pruebas o para integrarla)
@@ -488,7 +490,7 @@ Abre la interfaz web local descrita arriba. Por defecto escucha en `127.0.0.1` y
 | Opción | Descripción |
 |---|---|
 | `--port` | Puerto local (por defecto 8765; si está ocupado se prueba el siguiente). |
-| `--browser` | Abre en el navegador predeterminado en vez de la ventana Edge. |
+| `--browser` | Abre en el navegador predeterminado en vez del cliente de escritorio. |
 | `--no-window` | Solo inicia el servidor y muestra la URL. |
 | `--position` | Posición de la ventana, por ejemplo `-1650,-37`. |
 | `--size` | Tamaño de la ventana, por ejemplo `1380,880`. |
@@ -969,7 +971,8 @@ Si recibes un `403` persistente:
 ├── SofaScore.exe          # ejecutable para Windows (doble clic)
 ├── Iniciar SofaScore.cmd  # lanzador alternativo desde el código fuente
 ├── launcher.py            # punto de entrada del ejecutable
-├── build_exe.ps1          # regenera SofaScore.exe con PyInstaller
+├── build_exe.ps1          # empaqueta Python y compila el cliente Rust
+├── src-tauri/             # ventana de escritorio y gestión del motor local
 ├── SofaScore.spec         # configuración de PyInstaller
 ├── requirements.txt
 ├── pyproject.toml
