@@ -10,6 +10,14 @@ Exporta a **JSON**, **JSONL** o **CSV** y funciona en Windows, Linux y macOS.
 
 ---
 
+## Actualizaciones automáticas de Windows
+
+Desde la versión 2.1.0, SofaScore de escritorio busca versiones estables al abrir y cada seis horas. En **Ajustes → Actualizaciones automáticas** puedes consultar el estado y buscar ahora. Cuando veas el aviso de descarga verificada, cierra la aplicación y espera unos segundos antes de abrirla. Si tienes la 2.0.0, instala la 2.1.0 manualmente una vez.
+
+El instalador conserva la carpeta registrada y la edición portable sustituye su propio ejecutable. Necesitas permiso de escritura. Antes de instalar se copian el historial SQLite y las preferencias a `%LOCALAPPDATA%\sofascore-gui\updates\<versión>\backups`. Los originales permanecen en la carpeta de datos. Si falla la verificación, la aplicación sigue funcionando y volverá a comprobarlo.
+
+Para publicar, sincroniza la versión de Python, Tauri e Inno Setup y usa la etiqueta estable `vX.Y.Z`. El flujo Release prueba el instalador y firma `update.json` con Ed25519 mediante el secreto de Actions `SOFASCORE_SIGNING_KEY`. Adjunta siempre el manifiesto junto a ambos ejecutables de la misma compilación. Mantén la clave de firma original para que los clientes existentes puedan verificar las nuevas versiones.
+
 ## Abrir desde el Explorador de Windows
 
 En la carpeta del proyecto hay un ejecutable listo para usar:

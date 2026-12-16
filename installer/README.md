@@ -36,16 +36,27 @@ la API local, desinstala y limpia la carpeta.
 - El historial y las preferencias en `%LOCALAPPDATA%\sofascore-gui` se conservan
   al desinstalar.
 
-> El instalador no está firmado digitalmente. Windows SmartScreen puede mostrar
-> un aviso la primera vez: pulsa **Más información → Ejecutar de todas formas**.
+La firma Ed25519 de las actualizaciones protege el manifiesto y los hashes
+de los archivos. Windows puede mostrar un aviso de SmartScreen porque los
+ejecutables carecen de firma Authenticode.
 
 ## Releases automáticas
 
-El workflow `.github/workflows/release.yml` compila el ejecutable y el
-instalador en Windows cuando se publica un tag `v*`, y adjunta el instalador y
-las sumas SHA-256 a la release de GitHub.
+El flujo de GitHub Actions en `.github/workflows/release.yml` compila y prueba
+los dos ejecutables en Windows. Al publicar una etiqueta estable que coincide
+con la versión del proyecto, genera `update.json` mediante el secreto de Actions
+`SOFASCORE_SIGNING_KEY` y adjunta los dos binarios, el manifiesto y las sumas.
+La firma debe corresponder a la clave pública integrada en la versión anterior.
+Una ejecución manual sin etiqueta solo genera artefactos de prueba.
+
+Para la compilación local, instala las dependencias de `requirements.txt`.
+`build_installer.ps1` genera el manifiesto si encuentra la clave local protegida
+por Windows o la variable de entorno de firma. Evita regenerar la clave
+y mezclar ejecutables de distintas compilaciones con el mismo manifiesto.
+
+Ejemplo para la primera versión con actualizador integrado
 
 ```bash
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.1.0
+git push origin v2.1.0
 ```
