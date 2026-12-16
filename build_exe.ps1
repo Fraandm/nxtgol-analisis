@@ -5,10 +5,6 @@
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
-if (Get-Process -Name "SofaScore" -ErrorAction SilentlyContinue) {
-    throw "Cierra SofaScore.exe antes de recompilar."
-}
-
 $python = $null
 $pythonArgs = @()
 foreach ($candidate in @(
@@ -48,8 +44,6 @@ Write-Host "Compilando SofaScore.exe..."
 if ($LASTEXITCODE -ne 0) { throw "Fallo PyInstaller. Se conserva el ejecutable previo." }
 
 Write-Host "Compilando cliente Rust / Tauri..."
-& cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+& cargo build --release --locked --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target
 if ($LASTEXITCODE -ne 0) { throw "Fallo Cargo. Se conserva el ejecutable previo." }
-$client = Join-Path $PSScriptRoot "src-tauri/target/release/sofascore-desktop.exe"
-Copy-Item -LiteralPath $client -Destination "SofaScore.exe" -Force
-Write-Host "Listo: $(Join-Path $PSScriptRoot 'SofaScore.exe')"
+& "$PSScriptRoot\tools\sync_portable.ps1"
