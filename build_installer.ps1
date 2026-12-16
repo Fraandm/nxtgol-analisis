@@ -81,3 +81,10 @@ Write-Host "Instalador listo: $installer"
 Write-Host "SHA-256 instalador: $hash"
 Write-Host "SHA-256 portable:   $appHash"
 Write-Host "Sumas: $checksumPath"
+
+$manifest = Join-Path $outputDir 'update.json'
+if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
+if ($env:SOFASCORE_SIGNING_KEY -or (Test-Path "$env:LOCALAPPDATA\SofaScoreBuild\signing.dpapi")) {
+    & "$PSScriptRoot\tools\sign_release.ps1" -Version $version
+    Write-Host "Manifiesto firmado: $manifest"
+}
