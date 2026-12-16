@@ -240,7 +240,7 @@
           <div>
             <p class="eyebrow">Seguimiento</p>
             <h1>Cuaderno de predicciones</h1>
-            <p class="page-subtitle">Cada simulación se guarda sola. Aquí ves el pronóstico, el resultado real y el acierto del modelo.</p>
+            <p class="page-subtitle">Las métricas previas al partido usan el último pronóstico verificable antes del inicio de cada encuentro finalizado. Los filtros solo afectan a la lista.</p>
           </div>
           <div class="page-actions">
             <button class="soft-button" id="journalRefresh" type="button"><span data-icon="refresh" aria-hidden="true"></span>Actualizar</button>
@@ -248,6 +248,10 @@
           </div>
         </div>
         <div class="kpi-grid" id="journalKpis"></div>
+        <details id="journalDetails" class="card card-pad" hidden>
+          <summary>Precisión por competición y comparación con el historial</summary>
+          <div id="journalBreakdown"></div>
+        </details>
         <div class="panel">
           <div class="panel-toolbar">
             <div class="search-field compact">
@@ -273,7 +277,7 @@
                   <th scope="col">Partido</th>
                   <th scope="col">Competición</th>
                   <th scope="col">Pronóstico</th>
-                  <th scope="col" class="num">Prob.</th>
+                  <th scope="col" class="num">Prob. 1 / X / 2</th>
                   <th scope="col" class="num">Real</th>
                   <th scope="col">Estado</th>
                   <th scope="col"><span class="sr-only">Acciones</span></th>

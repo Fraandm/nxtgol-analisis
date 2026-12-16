@@ -4992,3 +4992,34 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+#journalDetails {
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+#journalDetails summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+#journalBreakdown p {
+  margin: 10px 0 0;
+  color: var(--text-soft);
+}
+
+#journalBreakdown .mae-table {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+#journalBreakdown .mae-table th {
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+#journalBreakdown th.num {
+  text-align: right;
+}

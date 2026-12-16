@@ -2844,21 +2844,55 @@ async function loadJournal(force = false) {
   }
 }
 
+function renderJournalMetrics(history) {
+  const pre = history.prematch || {};
+  const resolved = pre.total || 0;
+  const kpis = $("#journalKpis");
+  if (kpis) {
+    kpis.innerHTML = [
+      kpiCard("Partidos evaluados", fmtInt(resolved), "pronóstico previo", "var(--accent)"),
+      kpiCard("Acierto 1X2", resolved ? pct(pre.accuracy, 1) : "—", resolved ? fmtInt(pre.correct) + " aciertos" : "local, empate o visita", "var(--home)"),
+      kpiCard("Brier 1X2", resolved ? fmt(pre.brier, 3) : "—", "menor es mejor", "var(--warn)"),
+      kpiCard("Pérdida logarítmica", resolved ? fmt(pre.log_loss, 3) : "—", "menor es mejor", "var(--good)"),
+      kpiCard("MAE de goles", resolved ? fmt(pre.goal_mae, 2) : "—", "error absoluto del total", "var(--accent-2)"),
+    ].join("");
+  }
+  const details = $("#journalDetails");
+  const content = $("#journalBreakdown");
+  if (!details || !content) return;
+  details.hidden = !history.total && !resolved;
+  const groups = (pre.by_tournament || []).map((group) =>
+    `<tr><th scope="row">${esc(group.tournament)}</th><td class="num">${fmtInt(group.total)}</td><td class="num">${pct(group.accuracy, 1)}</td></tr>`
+  ).join("");
+  const reliability = [["home", "Local"], ["draw", "Empate"], ["away", "Visitante"]]
+    .map(([key, label]) => {
+      const group = pre.calibration?.[key];
+      if (!group) return "";
+      return group.bins.map(bin => `<tr><th scope="row">${label}</th>
+        <td>${fmt(bin.lower * 100, 0)}–${pct(bin.upper, 0)}</td>
+        <td class="num">${fmtInt(bin.n)}</td><td class="num">${pct(bin.predicted, 1)}</td>
+        <td class="num">${pct(bin.observed, 1)}</td></tr>`).join("");
+    }).join("");
+  content.innerHTML = `
+    <p>El acierto 1X2 cuenta si se cumplió la opción más probable. Brier evalúa las tres probabilidades y la pérdida logarítmica penaliza especialmente los errores de alta confianza.</p>
+    ${groups ? `<div class="table-wrap"><table class="mae-table">
+      <thead><tr><th scope="col">Competición</th><th class="num" scope="col">Partidos previos evaluados</th><th class="num" scope="col">Acierto 1X2</th></tr></thead>
+      <tbody>${groups}</tbody></table></div>
+      <p>Con pocos partidos, un único resultado puede cambiar mucho el porcentaje.</p>`
+      : "<p>Aún no hay resultados con pronóstico previo verificable. Guarda una simulación antes del inicio y actualiza el cuaderno al terminar el partido.</p>"}
+    ${reliability ? `<h3>Calibración 1X2</h3>
+      <p>Si la probabilidad media es del 30 %, se espera que ese resultado ocurra unas 30 veces de cada 100. Cada partido aparece una vez por resultado. Los grupos pequeños son poco concluyentes.</p>
+      <div class="table-wrap"><table class="mae-table"><thead><tr>
+      <th scope="col">Resultado</th><th scope="col">Intervalo</th><th scope="col" class="num">Partidos</th>
+      <th scope="col" class="num">Media prevista</th><th scope="col" class="num">Frecuencia real</th>
+      </tr></thead><tbody>${reliability}</tbody></table></div>` : ""}
+    ${history.total ? `<p><strong>Historial general · ${fmtInt(history.total)} partidos · ${pct(history.accuracy, 1)} de acierto 1X2.</strong> Incluye simulaciones que pudieron guardarse durante o después del partido. Su acierto puede sobreestimar la precisión predictiva.</p>` : ""}`;
+}
+
 function renderJournal() {
   const body = $("#journalBody");
   if (!body) return;
-  const accuracy = state.accuracy || {};
-  const kpis = $("#journalKpis");
-  if (kpis) {
-    const resolved = accuracy.total || 0;
-    kpis.innerHTML = [
-      kpiCard("Predicciones", fmtInt(state.predictions.length), state.predictions.length === 1 ? "guardada" : "guardadas", "var(--accent)"),
-      kpiCard("Resueltas", fmtInt(resolved), "con resultado", "var(--good)"),
-      kpiCard("Acierto 1X2", resolved ? pct(accuracy.accuracy, 1) : "—", "resultado exacto", "var(--home)"),
-      kpiCard("Brier", resolved ? fmt(accuracy.brier, 3) : "—", "menor es mejor", "var(--warn)"),
-      kpiCard("MAE goles", resolved ? fmt(accuracy.goal_mae, 2) : "—", "error medio", "var(--accent-2)"),
-    ].join("");
-  }
+  renderJournalMetrics(state.accuracy || {});
   const query = normalizeText($("#journalSearch")?.value || "");
   const filter = $("#journalStatus")?.value || "all";
   const rows = state.predictions.filter((prediction) => {
@@ -2879,7 +2913,9 @@ function renderJournal() {
           const pick = predictionPick(prediction);
           const resolved = predictionResolved(prediction);
           const hit = predictionHit(prediction);
-          const status = resolved
+          const status = resolved && hit === null
+            ? '<span class="result-pill pending">Sin evaluar</span>'
+            : resolved
             ? `<span class="result-pill ${hit ? "hit" : "miss"}">${hit ? "Acertada" : "Fallada"}</span>`
             : `<span class="result-pill pending">Pendiente</span>`;
           return `<tr data-open-match="${esc(prediction.match_id)}">
@@ -2887,7 +2923,7 @@ function renderJournal() {
             <td><div class="match-name">${esc(prediction.home_name || "Local")} vs ${esc(prediction.away_name || "Visitante")}</div><span class="muted">${esc(formatDate(prediction.day))}</span></td>
             <td>${esc(prediction.tournament || "—")}</td>
             <td>${pick ? `<span class="probability-pill">${esc(pick.name)} · ${esc(pct(pick.probability, 0))}</span>` : "—"}</td>
-            <td class="num">${pick ? esc(pct(pick.probability, 0)) : "—"}</td>
+            <td class="num">${pick ? [prediction.prob_home, prediction.prob_draw, prediction.prob_away].map(p => pct(p, 0)).join(" / ") : "—"}</td>
             <td class="num"><span class="score-pill ${prediction.actual_status === "finished" ? "finished" : prediction.actual_status === "live" ? "live" : ""}">${esc(prediction.actual_score || "—")}</span></td>
             <td>${status}</td>
             <td><button class="row-action" type="button" data-open-match="${esc(prediction.match_id)}" title="Abrir partido" aria-label="Abrir partido">${icon("external")}</button></td>
@@ -2917,6 +2953,8 @@ function predictionPick(prediction) {
     draw: Number(prediction.prob_draw || 0),
     away: Number(prediction.prob_away || 0),
   };
+  const values = Object.values(probabilities);
+  if (!values.every(p => Number.isFinite(p) && p >= 0 && p <= 1) || Math.max(...values) === 0) return null;
   const side = Object.keys(probabilities).reduce((best, key) => probabilities[key] > probabilities[best] ? key : best, "home");
   const name = side === "home" ? prediction.home_name || "Local" : side === "away" ? prediction.away_name || "Visitante" : "Empate";
   return { side, name, probability: probabilities[side] };
@@ -2934,7 +2972,8 @@ function predictionHit(prediction) {
   const home = Number(match[1]);
   const away = Number(match[2]);
   const actualSide = home > away ? "home" : away > home ? "away" : "draw";
-  return predictionPick(prediction)?.side === actualSide;
+  const pick = predictionPick(prediction);
+  return pick ? pick.side === actualSide : null;
 }
 
 /* --------------------------------------------------------------------------
@@ -3007,6 +3046,7 @@ async function clearHistory() {
     try {
       await api("/api/history", { method: "DELETE" });
       state.predictions = [];
+      state.accuracy = {};
       state.latestPredictions = {};
       state.explorerMatches = [];
       state.journalLoaded = false;
@@ -3083,7 +3123,7 @@ function renderModel() {
       <div style="overflow-x:auto"><table class="mae-table"><thead><tr><th scope="col">Mercado</th><th scope="col" class="num">Red</th><th scope="col" class="num">Mezcla</th><th scope="col" class="num">Base</th><th scope="col" class="num">Resultado</th></tr></thead><tbody>${maeRows || '<tr><td colspan="5">Sin métricas.</td></tr>'}</tbody></table></div>
       <div class="inline-note" style="margin-top:8px">${icon("info")}MAE: error absoluto medio. Cuanto menor, mejor.</div>
       ${Array.isArray(metrics.test_mae_blended_national) ? `<div class="inline-note" style="margin-top:4px">${icon("users")}Selecciones: MAE de goles ${esc(fmt(metrics.test_mae_blended_national[0], 2))} / ${esc(fmt(metrics.test_mae_blended_national[1], 2))} en ${esc(fmtInt(metrics.national_test || 0))} partidos de test.</div>` : ""}
-      ${Array.isArray(metrics.test_mae_ensemble_goals) ? `<div class="inline-note" style="margin-top:4px">${icon("layers")}Ensemble GBM: goles MAE ${esc(fmt(metrics.test_mae_ensemble_goals[0], 2))} / ${esc(fmt(metrics.test_mae_ensemble_goals[1], 2))} · peso ${esc(fmt((metrics.gbm_weight || 0) * 100, 0))} %</div>` : ""}
+      ${Array.isArray(metrics.test_mae_ensemble_goals) ? `<div class="inline-note" style="margin-top:4px">${icon("layers")}Red + GBM experimental · MAE de goles (local / visitante) ${esc(fmt(metrics.test_mae_ensemble_goals[0], 2))} / ${esc(fmt(metrics.test_mae_ensemble_goals[1], 2))} · peso ${esc(fmt((metrics.gbm_weight || 0) * 100, 0))} %. Se reutilizó el conjunto de prueba. Estas cifras no evalúan la simulación Monte Carlo completa.</div>` : ""}
     </div>
   </div>
   <div class="grid-2" style="margin-top:14px;align-items:start">
