@@ -46,10 +46,15 @@ if (-not $iscc) {
 
 $outputDir = Join-Path $PSScriptRoot "dist-installer"
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-Get-ChildItem -LiteralPath $outputDir -File -Filter "SofaScore-Setup-*.exe" -ErrorAction SilentlyContinue |
-    Remove-Item -Force -ErrorAction SilentlyContinue
-Get-ChildItem -LiteralPath $outputDir -File -Filter "SHA256SUMS.txt" -ErrorAction SilentlyContinue |
-    Remove-Item -Force -ErrorAction SilentlyContinue
+$bootstrap = Join-Path $PSScriptRoot "dist/MicrosoftEdgeWebview2Setup.exe"
+if (-not (Test-Path $bootstrap)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $bootstrap) | Out-Null
+    Invoke-WebRequest -UseBasicParsing -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $bootstrap
+}
+$signature = Get-AuthenticodeSignature $bootstrap
+if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "O=Microsoft Corporation,") {
+    throw "Firma de WebView2 no valida."
+}
 
 $scriptPath = Join-Path $PSScriptRoot "installer\SofaScore.iss"
 Write-Host "Generando instalador para SofaScore $version..."

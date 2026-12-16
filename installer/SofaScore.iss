@@ -1,9 +1,9 @@
 ; Instalador de SofaScore para Windows.
-; Compilar con: ISCC.exe /DMyAppVersion=1.18.0 installer\SofaScore.iss
+; Compilar con: ISCC.exe /DMyAppVersion=2.0.0 installer\SofaScore.iss
 
 #define MyAppName "SofaScore"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.18.0"
+  #define MyAppVersion "2.0.0"
 #endif
 #define MyAppPublisher "Fraandm"
 #define MyAppURL "https://github.com/Fraandm/sofascore-analisis"
@@ -50,6 +50,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+Source: "..\dist\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "..\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -64,3 +65,30 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [UninstallDelete]
 ; No se elimina nada fuera de la carpeta de instalación.
 ; El historial y las preferencias viven en %LOCALAPPDATA%\sofascore-gui.
+
+[Code]
+function HasWebView2: Boolean;
+var
+  Version: String;
+  Key: String;
+begin
+  Key := 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result := RegQueryStringValue(HKLM32, Key, 'pv', Version) and
+            (Version <> '') and (Version <> '0.0.0.0');
+  if not Result then
+    Result := RegQueryStringValue(HKCU, Key, 'pv', Version) and
+              (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if HasWebView2 then Exit;
+  ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
+  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'),
+              '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code)
+     or not HasWebView2 then
+    Result := 'No se pudo instalar Microsoft WebView2. Revisa tu conexión e inténtalo de nuevo.';
+end;
