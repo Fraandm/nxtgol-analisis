@@ -17,6 +17,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1082,7 +1083,14 @@ class WebService:
 
 class WebHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # En Windows SO_REUSEADDR permite a dos instancias escuchar en el mismo
+    # puerto y responder indistintamente, incluso a las peticiones de cierre.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address: Tuple[str, int], service: WebService):
         self.service = service
@@ -1594,6 +1602,7 @@ def start_server(
             daemon=True,
             name="sofascore-web",
         )
+        server.serving_thread = thread
         thread.start()
         bound_port = server.server_address[1]
         return server, f"http://127.0.0.1:{bound_port}"
@@ -1702,7 +1711,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     service = WebService(workers=max(1, int(args.workers)))
-    existing = _server_health(args.port)
+    # El cliente Tauri usa exclusivamente su propio servidor. Si el puerto
+    # está ocupado, start_server elegirá el siguiente disponible.
+    ready = os.environ.get("SOFASCORE_DESKTOP_READY") if args.no_window else None
+    existing = not ready and _server_health(args.port)
     if existing:
         url = f"http://127.0.0.1:{args.port}"
         if not args.no_window:
@@ -1722,29 +1734,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     server, url = start_server(service, port=args.port)
-    if args.no_window:
+    if ready:
+        marker = Path(ready)
+        staging = marker.with_suffix(".tmp")
+        staging.write_text(str(server.server_address[1]), encoding="ascii")
+        staging.replace(marker)
+    if args.no_window or args.browser:
+        if args.browser and not args.no_window:
+            webbrowser.open(url)
         print(url, flush=True)
         try:
-            while True:
-                time.sleep(1)
+            # La petición /api/shutdown termina el hilo del servidor.
+            while server.serving_thread.is_alive():
+                server.serving_thread.join(timeout=1)
         except KeyboardInterrupt:
-            pass
-        finally:
             server.shutdown()
-            server.server_close()
-        return 0
-
-    if args.browser:
-        webbrowser.open(url)
-        # Sin ventana propia no hay forma fiable de saber cuándo cerrar.
-        print(url, flush=True)
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            pass
         finally:
-            server.shutdown()
             server.server_close()
         return 0
 
