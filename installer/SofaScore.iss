@@ -1,9 +1,9 @@
 ; Instalador de SofaScore para Windows.
-; Compilar con: ISCC.exe /DMyAppVersion=2.0.0 installer\SofaScore.iss
+; Compilar con: ISCC.exe /DMyAppVersion=2.1.0 installer\SofaScore.iss
 
 #define MyAppName "SofaScore"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.1.0"
 #endif
 #define MyAppPublisher "Fraandm"
 #define MyAppURL "https://github.com/Fraandm/sofascore-analisis"
