@@ -5,17 +5,11 @@
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
-$python = $null
+$python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 $pythonArgs = @()
-foreach ($candidate in @(
-    (Join-Path $PSScriptRoot ".venv\Scripts\python.exe"),
-    (Join-Path $env:LOCALAPPDATA "Python\bin\python.exe")
-)) {
-    if (Test-Path $candidate) { $python = $candidate; break }
-}
-if (-not $python) {
-    $command = Get-Command python -ErrorAction SilentlyContinue
-    if ($command) { $python = $command.Source }
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty Source
 }
 if (-not $python) {
     $command = Get-Command py -ErrorAction SilentlyContinue
