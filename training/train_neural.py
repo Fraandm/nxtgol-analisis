@@ -14,6 +14,8 @@ import json
 import math
 import os
 import sys
+from itertools import groupby
+from math import isfinite
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,8 +73,11 @@ def _timestamp(record: Dict[str, Any]) -> float:
         return float(value)
     text = record.get("date") or ""
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
         return 0.0
 
 
@@ -118,6 +123,30 @@ def _elo_expected(home: float, away: float) -> float:
     return 1.0 / (1.0 + 10.0 ** ((away - home) / 400.0))
 
 
+def _valid_match(record: Dict[str, Any]) -> bool:
+    """Evitar que datos incompletos contaminen también el historial posterior."""
+    try:
+        stamp = _timestamp(record)
+        if not isfinite(stamp) or stamp <= 0:
+            return False
+        home, away = int(record["home_team_id"]), int(record["away_team_id"])
+        if home == away or min(home, away) <= 0:
+            return False
+        for side in ("home", "away"):
+            stats = record[side]
+            if not isinstance(stats, dict) or stats.get("stats_available") is False:
+                return False
+            if float(record[side + "_score"]) != float(stats["goals_for"]):
+                return False
+            for key in TARGET_KEYS[::2]:
+                value = float(stats[key])
+                if not isfinite(value) or value < 0 or not value.is_integer():
+                    return False
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return False
+    return True
+
+
 def build_samples() -> Tuple[np.ndarray, np.ndarray, List[int], Dict[str, Any]]:
     by_id: Dict[int, Dict[str, Any]] = {}
     for path in DATA_PATHS:
@@ -136,10 +165,12 @@ def build_samples() -> Tuple[np.ndarray, np.ndarray, List[int], Dict[str, Any]]:
                     continue
                 if tournament_id in EXCLUDED_TOURNAMENT_IDS:
                     continue
-                label = str(
-                    record.get("competition") or record.get("tournament_name") or ""
+                label = " ".join(
+                    str(record.get(key) or "") for key in ("competition", "tournament_name")
                 ).casefold()
-                if "friendly" in label or "amistoso" in label:
+                if any(word in label for word in ("friendly", "friendlies", "amistoso")):
+                    continue
+                if not _valid_match(record):
                     continue
                 by_id[record_id] = record
     records = list(by_id.values())
@@ -168,10 +199,7 @@ def build_samples() -> Tuple[np.ndarray, np.ndarray, List[int], Dict[str, Any]]:
     timestamps: List[int] = []
     national_flags: List[bool] = []
 
-    for record in records:
-        match_ts = _timestamp(record)
-        if match_ts <= 0:
-            continue
+    def add_sample(record: Dict[str, Any], match_ts: float) -> None:
         home_id = int(record["home_team_id"])
         away_id = int(record["away_team_id"])
         try:
@@ -252,12 +280,17 @@ def build_samples() -> Tuple[np.ndarray, np.ndarray, List[int], Dict[str, Any]]:
             timestamps.append(int(match_ts))
             national_flags.append(is_national)
 
+    def update_history(record: Dict[str, Any], match_ts: float) -> None:
+        home_id = int(record["home_team_id"])
+        away_id = int(record["away_team_id"])
+        pair = (min(home_id, away_id), max(home_id, away_id))
+        table = tables[(record.get("tournament_id"), record.get("season_id"))]
         # Actualizar historial, Elo, tabla y H2H después de calcular features.
         team_history.setdefault(home_id, []).insert(0, record["home"])
         team_history.setdefault(away_id, []).insert(0, record["away"])
 
-        home_goals = int(record["home_score"] or 0)
-        away_goals = int(record["away_score"] or 0)
+        home_goals = int(float(record["home_score"]))
+        away_goals = int(float(record["away_score"]))
         score = 1.0 if home_goals > away_goals else (0.0 if home_goals < away_goals else 0.5)
         home_elo = elo.get(home_id, 1500.0)
         away_elo = elo.get(away_id, 1500.0)
@@ -304,6 +337,17 @@ def build_samples() -> Tuple[np.ndarray, np.ndarray, List[int], Dict[str, Any]]:
                 h2h[pair][1] += 1
             else:
                 h2h[pair][2] += 1
+
+    for match_ts, group in groupby(records, key=_timestamp):
+        # La clasificación previa no puede incluir resultados de partidos simultáneos.
+        fixtures = {}
+        for record in group:
+            pair = (int(record["home_team_id"]), int(record["away_team_id"]))
+            fixtures.setdefault(pair, record)
+        for record in fixtures.values():
+            add_sample(record, match_ts)
+        for record in fixtures.values():
+            update_history(record, match_ts)
 
     if features:
         X = np.stack(features).astype(np.float32)
