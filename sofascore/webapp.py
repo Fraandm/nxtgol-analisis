@@ -1261,6 +1261,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             return (query.get(name) or [default])[0]
 
         try:
+            if path == "/api/updates":
+                updater = getattr(self.service, "updater", None)
+                self._send_json(updater.status if updater else {"state": "disabled"})
+                return
             if path == "/api/health":
                 predictions = 0
                 if self.service.storage is not None:
@@ -1435,6 +1439,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self, path: str, query: Dict[str, List[str]], payload: Dict[str, Any]
     ) -> None:
         try:
+            if path == "/api/updates":
+                updater = getattr(self.service, "updater", None)
+                self._send_json(updater.check() if updater else {"state": "disabled"})
+                return
             if path == "/api/predictions/refresh":
                 self._send_json(self.service.refresh_results())
                 return
@@ -1714,6 +1722,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # El cliente Tauri usa exclusivamente su propio servidor. Si el puerto
     # está ocupado, start_server elegirá el siguiente disponible.
     ready = os.environ.get("SOFASCORE_DESKTOP_READY") if args.no_window else None
+    if ready and os.environ.get("SOFASCORE_DESKTOP_EXE"):
+        from .updates import Updater
+        service.updater = Updater(Path(os.environ["SOFASCORE_DESKTOP_EXE"]), Path(ready).with_suffix(".update"))
+        service.updater.start()
     existing = not ready and _server_health(args.port)
     if existing:
         url = f"http://127.0.0.1:{args.port}"
