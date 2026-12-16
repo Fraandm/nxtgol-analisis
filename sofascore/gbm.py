@@ -20,15 +20,35 @@ def _forest_raw(
     x = np.asarray(features, dtype=np.float64)
     n = x.shape[0]
     out = np.full(n, float(forest["baseline"]), dtype=np.float64)
-    offsets = forest["offsets"].astype(np.int64)
-    feat = forest["feat"].astype(np.int64)
-    thr = forest["thr"].astype(np.float64)
-    left = forest["left"].astype(np.int64)
-    right = forest["right"].astype(np.int64)
-    missing_left = forest["missing_left"].astype(bool)
-    leaf = forest["leaf"].astype(bool)
-    value = forest["value"].astype(np.float64)
+    offsets = forest["offsets"]
+    feat = forest["feat"]
+    thr = forest["thr"]
+    left = forest["left"]
+    right = forest["right"]
+    missing_left = forest["missing_left"].astype(bool, copy=False)
+    leaf = forest["leaf"].astype(bool, copy=False)
+    value = forest["value"]
 
+    if n == 1:
+        # Un partido: avanzar todos los árboles a la vez, con índices globales.
+        roots = offsets[:-1]
+        nodes = roots.copy()
+        while True:
+            active = ~leaf[nodes]
+            if not active.any():
+                break
+            current = nodes[active]
+            observed = x[0, feat[current]]
+            go_left = np.where(
+                np.isnan(observed), missing_left[current], observed <= thr[current]
+            )
+            nodes[active] = roots[active] + np.where(
+                go_left, left[current], right[current]
+            )
+        # Mantener el mismo orden de suma que en la evaluación por lotes.
+        return np.cumsum(np.concatenate((out, value[nodes])))[-1:]
+
+    rows = np.arange(n)
     for tree_index in range(int(forest["n_trees"])):
         start = int(offsets[tree_index])
         end = int(offsets[tree_index + 1])
@@ -49,7 +69,7 @@ def _forest_raw(
             if not active.any():
                 break
             columns = ftr[index]
-            xval = x[np.arange(n), columns]
+            xval = x[rows, columns]
             go_left = np.where(
                 np.isnan(xval), msl[index], xval <= thrr[index]
             )
