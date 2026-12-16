@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
 
 El script:
 
-1. Compila `SofaScore.exe` con PyInstaller y Rust/Tauri 2 (se puede omitir con `-SkipExe`).
+1. Compila el cliente y sincroniza `SofaScore.exe` en la raíz. Con `-SkipExe` omite la compilación y sincroniza desde la salida de Cargo si corresponde a la versión del proyecto. Si falta esa compilación, admite el portable de la raíz solo si coincide su versión.
 2. Lee la versión desde `sofascore/__init__.py`.
 3. Genera `dist-installer/SofaScore-Setup-<versión>.exe`.
 4. Crea `dist-installer/SHA256SUMS.txt`.
