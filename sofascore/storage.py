@@ -501,6 +501,30 @@ class HistoryStore:
             result.setdefault(int(item["match_id"]), item)
         return result
 
+    def pending_results(self) -> List[int]:
+        """Reservar un lote pequeño, rotando los encuentros aún sin resultado."""
+        now = time.time()
+        with self._write_lock, self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.match_id FROM prematch_predictions p
+                WHERE p.start_timestamp <= ? AND p.checked_at < ?
+                AND NOT EXISTS (
+                    SELECT 1 FROM predictions r WHERE r.match_id = p.match_id
+                    AND r.actual_status = 'finished'
+                    AND r.actual_home IS NOT NULL AND r.actual_away IS NOT NULL
+                )
+                ORDER BY p.checked_at, p.start_timestamp DESC LIMIT 8
+                """,
+                (now, now - 60),
+            ).fetchall()
+            ids = [r["match_id"] for r in rows]
+            connection.executemany(
+                "UPDATE prematch_predictions SET checked_at=? WHERE match_id=?",
+                [(now, key) for key in ids],
+            )
+        return ids
+
     def list_predictions(self, limit: int = 200) -> List[Dict[str, Any]]:
         with self._connection() as connection:
             rows = connection.execute(

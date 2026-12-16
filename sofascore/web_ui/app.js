@@ -2808,6 +2808,26 @@ function startLiveLoop() {
 /* --------------------------------------------------------------------------
    Cuaderno de predicciones
    -------------------------------------------------------------------------- */
+async function refreshJournal() {
+  const button = $("#journalRefresh");
+  if (button.disabled) return;
+  button.disabled = true;
+  setStatus("Consultando marcadores pendientes…", "busy");
+  try {
+    const result = await api("/api/predictions/refresh", { method: "POST", body: {} });
+    await loadJournal(true);
+    if (result.checked) {
+      const info = "Consultados " + result.checked + " · Finalizados " + result.finished;
+      setStatus(result.failed ? info + " · Sin datos " + result.failed : info);
+    }
+  } catch (error) {
+    await loadJournal(true);
+    toast("No se pudieron actualizar los marcadores", error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function loadJournal(force = false) {
   if (state.journalLoaded && !force) {
     renderJournal();
@@ -3540,7 +3560,7 @@ function bindEvents() {
   $("#refreshButton")?.addEventListener("click", () => {
     if (state.activeView === "matches") loadDay({ refresh: true });
     else if (state.activeView === "live") refreshLive();
-    else if (state.activeView === "journal") loadJournal(true);
+    else if (state.activeView === "journal") refreshJournal();
     else if (state.activeView === "explorer") loadExplorer();
     else if (state.activeView === "model") loadModel();
     else if (state.activeView === "previews" && state.selectedMatch) generatePreview();
@@ -3586,7 +3606,7 @@ function bindEvents() {
     });
   });
 
-  $("#journalRefresh")?.addEventListener("click", () => loadJournal(true));
+  $("#journalRefresh")?.addEventListener("click", refreshJournal);
   $("#journalExport")?.addEventListener("click", () => {
     downloadFrom("/api/export/history?kind=predictions", "predicciones.csv").catch((error) =>
       toast("No se pudo exportar", error.message, "error"),

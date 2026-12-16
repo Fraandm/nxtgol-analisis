@@ -49,6 +49,20 @@ class AccuracyTests(unittest.TestCase):
         self.assertEqual(metrics["total"], 1)
         self.assertEqual(metrics["prematch"]["total"], 0)
 
+    def test_refresh_only_after_kickoff_and_retry_after_failure(self):
+        self.save_before()
+        service = Mock(storage=self.store)
+        service.extractor.get_match.side_effect = [OSError(), {"match": match_payload()}]
+        with patch("sofascore.storage.time.time", return_value=150):
+            self.assertEqual(WebService.refresh_results(service)["checked"], 0)
+        with patch("sofascore.storage.time.time", return_value=300):
+            self.assertEqual(WebService.refresh_results(service)["failed"], 1)
+            self.assertEqual(WebService.refresh_results(service)["checked"], 0)
+        with patch("sofascore.storage.time.time", return_value=400):
+            self.assertEqual(WebService.refresh_results(service)["finished"], 1)
+        self.assertEqual(self.store.accuracy()["prematch"]["total"], 1)
+        self.assertEqual(self.store.pending_results(), [])
+
     def test_invalid_probabilities(self):
         summary = summary_payload()
         summary["probabilities"]["winner"] = dict(home=1.1, draw=-0.1, away=0)

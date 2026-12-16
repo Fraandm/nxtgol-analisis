@@ -847,6 +847,26 @@ class WebService:
             query=query, status=status, limit=max(1, min(5000, int(limit)))
         )
 
+    def refresh_results(self) -> Dict[str, int]:
+        ids = self.storage.pending_results() if self.storage is not None else []
+        failed = finished = 0
+        for match_id in ids:
+            try:
+                match = self.extractor.get_match(match_id).get("match") or {}
+            except (SofaScoreError, OSError):
+                failed += 1
+                continue
+            if match.get("id") != match_id:
+                failed += 1
+                continue
+            if match.get("status_type") == "finished":
+                if match.get("home_score") is None or match.get("away_score") is None:
+                    failed += 1
+                    continue
+                self.storage.update_match_result(match)
+                finished += 1
+        return {"checked": len(ids), "finished": finished, "failed": failed}
+
     def history_predictions(self, limit: int = 1000) -> List[Dict[str, Any]]:
         if self.storage is None:
             return []
@@ -1407,6 +1427,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self, path: str, query: Dict[str, List[str]], payload: Dict[str, Any]
     ) -> None:
         try:
+            if path == "/api/predictions/refresh":
+                self._send_json(self.service.refresh_results())
+                return
             if path == "/api/jobs/analysis":
                 match_id = _safe_int(payload.get("match_id") or payload.get("id"))
                 if match_id is None:
