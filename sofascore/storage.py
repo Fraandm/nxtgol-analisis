@@ -16,6 +16,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+from .calibration import calibration
+
 
 def default_history_path() -> Path:
     if os.name == "nt":
@@ -128,6 +130,14 @@ class HistoryStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_predictions_match ON predictions(match_id);
                 CREATE INDEX IF NOT EXISTS idx_predictions_created ON predictions(created_at);
+                CREATE TABLE IF NOT EXISTS prematch_predictions (
+                    match_id INTEGER PRIMARY KEY,
+                    created_at REAL NOT NULL,
+                    start_timestamp INTEGER NOT NULL,
+                    prob_home REAL, prob_draw REAL, prob_away REAL,
+                    expected_goals REAL, tournament TEXT,
+                    checked_at REAL NOT NULL DEFAULT 0
+                );
                 CREATE TABLE IF NOT EXISTS analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     match_id INTEGER,
@@ -375,6 +385,10 @@ class HistoryStore:
             or "local"
         )
         now = time.time()
+        match = analysis.get("match") or {}
+        kickoff = match.get("start_timestamp")
+        if not isinstance(kickoff, (int, float)) or not math.isfinite(kickoff):
+            kickoff = None
         values = (
             int(match_id),
             now,
@@ -386,7 +400,7 @@ class HistoryStore:
             meta.get("away_team"),
             meta.get("tournament"),
             str(meta.get("start_time") or "")[:10],
-            None,
+            kickoff,
             float(winner.get("home") or 0.0),
             float(winner.get("draw") or 0.0),
             float(winner.get("away") or 0.0),
@@ -413,6 +427,7 @@ class HistoryStore:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(match_id, iterations, seed, model_version) DO UPDATE SET
                     created_at=excluded.created_at,
+                    start_timestamp=COALESCE(excluded.start_timestamp, predictions.start_timestamp),
                     prob_home=excluded.prob_home,
                     prob_draw=excluded.prob_draw,
                     prob_away=excluded.prob_away,
@@ -429,6 +444,32 @@ class HistoryStore:
                 """,
                 values,
             )
+            # Una simulación posterior con igual semilla puede sobrescribir
+            # el diario, pero nunca la última previsión previa al inicio.
+            if (
+                kickoff and now < kickoff
+                and match.get("status_type") == "notstarted"
+                and not summary.get("live")
+                and actual.get("status") not in ("live", "finished")
+                and actual_home is None and actual_away is None
+                and self._valid_probs(values[11:14])
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO prematch_predictions (
+                        match_id, created_at, start_timestamp, prob_home,
+                        prob_draw, prob_away, expected_goals, tournament
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(match_id) DO UPDATE SET
+                        created_at=excluded.created_at,
+                        start_timestamp=excluded.start_timestamp,
+                        prob_home=excluded.prob_home, prob_draw=excluded.prob_draw,
+                        prob_away=excluded.prob_away, expected_goals=excluded.expected_goals,
+                        tournament=excluded.tournament
+                    WHERE excluded.created_at >= prematch_predictions.created_at
+                    """,
+                    (int(match_id), now, kickoff, *values[11:14], values[18], values[8]),
+                )
             row = connection.execute(
                 "SELECT id FROM predictions WHERE match_id=? AND iterations=? "
                 "AND seed=? AND model_version=?",
@@ -497,15 +538,39 @@ class HistoryStore:
             return None
         return payload if isinstance(payload, dict) else None
 
+    @staticmethod
+    def _valid_probs(probs: Sequence[float]) -> bool:
+        # La simulación redondea las tres probabilidades a cuatro decimales.
+        return all(0 <= p <= 1 for p in probs) and abs(sum(probs) - 1) <= 0.0002
+
     def accuracy(self) -> Dict[str, Any]:
         with self._connection() as connection:
             rows = connection.execute(
                 """
-                SELECT * FROM predictions
+                SELECT match_id, prob_home, prob_draw, prob_away, tournament,
+                       expected_goals, actual_home, actual_away, actual_score
+                FROM predictions
                 WHERE actual_home IS NOT NULL AND actual_away IS NOT NULL
                   AND actual_status = 'finished'
+                ORDER BY created_at DESC, id DESC
                 """
             ).fetchall()
+            snapshots = connection.execute("SELECT * FROM prematch_predictions").fetchall()
+        results = {}
+        for row in rows:
+            results.setdefault(row["match_id"], row)
+        previous = [
+            {**dict(results[r["match_id"]]), **dict(r)}
+            for r in snapshots if r["match_id"] in results
+        ]
+        metrics = self._accuracy_rows(rows)
+        metrics["prematch"] = self._accuracy_rows(previous)
+        return metrics
+
+    @staticmethod
+    def _accuracy_rows(rows: Iterable[Any]) -> Dict[str, Any]:
+        seen = set()
+        forecasts, outcomes = [], []
         total = 0
         correct = 0
         brier_sum = 0.0
@@ -514,20 +579,25 @@ class HistoryStore:
         goal_count = 0
         by_tournament: Dict[str, Dict[str, Any]] = {}
         for row in rows:
-            total += 1
+            if row["match_id"] in seen:
+                continue
             probs = [
                 float(row["prob_home"] or 0.0),
                 float(row["prob_draw"] or 0.0),
                 float(row["prob_away"] or 0.0),
             ]
-            if max(probs) <= 0:
-                total -= 1
+            if not HistoryStore._valid_probs(probs):
                 continue
             actual_side = _side_from_score(row["actual_score"])
             if actual_side is None:
-                total -= 1
                 continue
+            seen.add(row["match_id"])
+            total += 1
+            norm = sum(probs)
+            probs = [p / norm for p in probs]
             actual_index = {"home": 0, "draw": 1, "away": 2}[actual_side]
+            forecasts.append(probs)
+            outcomes.append(actual_index)
             predicted_index = max(range(3), key=lambda index: probs[index])
             hit = predicted_index == actual_index
             correct += int(hit)
@@ -567,6 +637,7 @@ class HistoryStore:
             "log_loss": log_loss_sum / total if total else 0.0,
             "goal_mae": goal_error_sum / goal_count if goal_count else 0.0,
             "by_tournament": by_list,
+            "calibration": calibration(forecasts, outcomes) if total else {},
         }
 
     def count_predictions(self) -> int:
@@ -577,6 +648,7 @@ class HistoryStore:
     def clear(self) -> None:
         with self._write_lock, self._connection() as connection:
             connection.execute("DELETE FROM analyses")
+            connection.execute("DELETE FROM prematch_predictions")
             connection.execute("DELETE FROM predictions")
             connection.execute("DELETE FROM matches")
 
