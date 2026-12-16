@@ -35,6 +35,8 @@ powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 
 La versión 2.0 para Windows requiere Rust estable con Cargo, las herramientas de C++ de Visual Studio, Windows SDK y las dependencias de `requirements.txt` para compilar. El script empaqueta Python con PyInstaller y compila el cliente Tauri 2 con Cargo. El ejecutable resultante incluye el motor y el modelo. Para usarlo solo hace falta WebView2. El instalador descarga el runtime de Microsoft si no está disponible.
 
+Al terminar correctamente, `build_exe.ps1` y `build_installer.ps1` actualizan el portable `SofaScore.exe` de la raíz. Si lo tienes abierto, la compilación espera a que lo cierres. La copia instalada en Windows puede seguir abierta. El script comprueba la versión y el SHA-256 y guarda el ejecutable anterior en `backups/portable/SofaScore.exe`. Si compilas directamente con Cargo, ejecuta `.\tools\sync_portable.ps1` para sincronizar la raíz.
+
 El modo `SofaScore.exe --smoke-test` inicia una ventana oculta con datos temporales y comprueba el servidor, el modelo, el cuaderno y la carga de la interfaz. Devuelve 0 si termina correctamente.
 
 ### Instalador
