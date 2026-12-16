@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -27,14 +28,7 @@ if str(ROOT) not in sys.path:
 if str(TRAINING) not in sys.path:
     sys.path.insert(0, str(TRAINING))
 
-try:
-    from sklearn.ensemble import HistGradientBoostingRegressor
-except ImportError as exc:  # pragma: no cover
-    raise SystemExit(
-        "Se necesita scikit-learn para entrenar el gradient boosting. "
-        "Instálalo con: pip install scikit-learn"
-    ) from exc
-
+from sofascore import gbm  # noqa: E402
 import train_neural as trainer  # noqa: E402
 
 MODEL_PATH = ROOT / "sofascore" / "models" / "neural_model.npz"
@@ -57,12 +51,12 @@ def _pack(trees: List[Dict[str, np.ndarray]]) -> Dict[str, Any]:
         "n_trees": np.int32(len(trees)),
         "offsets": offsets,
         "feat": np.concatenate([t["feat"] for t in trees]).astype(np.int32),
-        "thr": np.concatenate([t["thr"] for t in trees]).astype(np.float32),
+        "thr": np.concatenate([t["thr"] for t in trees]).astype(np.float64),
         "left": np.concatenate([t["left"] for t in trees]).astype(np.int32),
         "right": np.concatenate([t["right"] for t in trees]).astype(np.int32),
         "missing_left": np.concatenate([t["missing_left"] for t in trees]).astype(np.int8),
         "leaf": np.concatenate([t["leaf"] for t in trees]).astype(np.int8),
-        "value": np.concatenate([t["value"] for t in trees]).astype(np.float32),
+        "value": np.concatenate([t["value"] for t in trees]).astype(np.float64),
     }
 
 
@@ -75,22 +69,45 @@ def _export(model: Any) -> Tuple[float, List[Dict[str, np.ndarray]]]:
             trees.append(
                 {
                     "feat": nodes["feature_idx"].astype(np.int32),
-                    "thr": nodes["num_threshold"].astype(np.float32),
+                    "thr": nodes["num_threshold"].astype(np.float64),
                     "left": nodes["left"].astype(np.int32),
                     "right": nodes["right"].astype(np.int32),
                     "missing_left": nodes["missing_go_to_left"].astype(np.int8),
                     "leaf": nodes["is_leaf"].astype(np.int8),
-                    "value": nodes["value"].astype(np.float32),
+                    "value": nodes["value"].astype(np.float64),
                 }
             )
     return baseline, trees
 
 
+def checked_export(model: Any, features: np.ndarray) -> Dict[str, Any]:
+    """Verifica los árboles que usará la aplicación antes de publicarlos."""
+    baseline, trees = _export(model)
+    forest = dict(_pack(trees), baseline=np.float64(baseline))
+    np.testing.assert_allclose(
+        np.exp(gbm._forest_raw(features, forest)),
+        model.predict(features),
+        rtol=1e-10, atol=1e-12,
+    )
+    return forest
+
+
 def main() -> int:
+    try:
+        from sklearn.ensemble import HistGradientBoostingRegressor
+    except ImportError as exc:
+        raise SystemExit("Instala scikit-learn para entrenar el GBM") from exc
+
     X, Y, timestamps, metadata = trainer.build_samples()
     ts = np.asarray(timestamps, dtype=np.int64)
-    train_mask = ts < trainer._parse_date("2026-07-01")
-    val_mask = (ts >= trainer._parse_date("2026-07-01")) & (ts < trainer._parse_date("2026-10-01"))
+    train_mask, val_mask, test_mask = trainer.temporal_split(ts)
+    if not all(mask.any() for mask in (train_mask, val_mask, test_mask)):
+        raise SystemExit("Partición temporal vacía")
+    neural = trainer.neural
+    model_nn = neural._load_model()
+    if (model_nn is None or model_nn["feature_names"] != tuple(neural.FEATURE_NAMES)
+            or model_nn["target_names"] != tuple(neural.TARGET_NAMES)):
+        raise SystemExit("Entrena primero una red compatible con train_neural.py")
     Xtr, Ytr = X[train_mask], Y[train_mask]
     Xva, Yva = X[val_mask], Y[val_mask]
 
@@ -105,47 +122,36 @@ def main() -> int:
     model_away = fit(Ytr[:, 1])
 
     # Peso del ensamble con la red neuronal (goles).
-    neural = trainer.neural
-    model_nn = neural._load_model()
-    mlp_logits = np.mean(
-        [
-            neural._forward(
-                (Xva - model_nn["feature_mean"])
-                / np.maximum(model_nn["feature_std"], 1e-6),
-                weights,
-                biases,
-            )
-            for weights, biases in zip(model_nn["weights"], model_nn["biases"])
-        ],
-        axis=0,
-    )
-    mlp_rates = np.exp(np.clip(mlp_logits, -6.0, 3.0))
-    mlp_home = mlp_rates[:, 0]
-    mlp_away = mlp_rates[:, 1]
-    gbm_home = model_home.predict(Xva)
-    gbm_away = model_away.predict(Xva)
+    packed_home = checked_export(model_home, Xva)
+    packed_away = checked_export(model_away, Xva)
 
+    def components(features: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        normalized = (features - model_nn["feature_mean"]) / np.maximum(
+            model_nn["feature_std"], 1e-6
+        )
+        models = list(zip(model_nn["weights"], model_nn["biases"]))
+        mlp = trainer.ensemble_rates(normalized, models)[:, :2]
+        trees = np.column_stack([
+            gbm.predict_rates(features, forest) for forest in (packed_home, packed_away)
+        ])
+        return mlp.astype(np.float64), trees.astype(np.float64)
+
+    mlp, trees = components(Xva)
     best = None
     for index in range(WEIGHT_STEPS):
         weight = index / (WEIGHT_STEPS - 1)
-        home = (1.0 - weight) * mlp_home + weight * gbm_home
-        away = (1.0 - weight) * mlp_away + weight * gbm_away
-        home_mae, away_mae = _mae(home, away, Yva)
+        rates = np.clip((1 - weight) * mlp + weight * trees, 0.10, 5.0)
+        home_mae, away_mae = _mae(rates[:, 0], rates[:, 1], Yva)
         if best is None or home_mae + away_mae < best[0]:
             best = (home_mae + away_mae, weight, home_mae, away_mae)
     _, weight, _, _ = best
     print(f"Peso del ensamble: {weight:.2f}", flush=True)
 
-    baseline_home, trees_home = _export(model_home)
-    baseline_away, trees_away = _export(model_away)
-    packed_home = _pack(trees_home)
-    packed_away = _pack(trees_away)
-
-    arrays: Dict[str, Any] = {
-        "gbm_weight": np.float32(weight),
-        "gbm_home_baseline": np.float32(baseline_home),
-        "gbm_away_baseline": np.float32(baseline_away),
-    }
+    mlp, trees = components(X[test_mask])
+    rates = np.clip((1 - weight) * mlp + weight * trees, 0.10, 5.0)
+    errors = np.abs(rates - Y[test_mask, :2])
+    national = np.asarray(metadata["national"], dtype=bool)[test_mask]
+    arrays: Dict[str, Any] = {"gbm_weight": np.float64(weight)}
     for prefix, packed in (("gbm_home", packed_home), ("gbm_away", packed_away)):
         for key, value in packed.items():
             arrays[f"{prefix}_{key}"] = value
@@ -153,15 +159,27 @@ def main() -> int:
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(OUTPUT, **arrays)
 
-    payload = np.load(MODEL_PATH, allow_pickle=True)
-    merged = {key: payload[key] for key in payload.files}
+    with np.load(MODEL_PATH, allow_pickle=False) as payload:
+        merged = {key: payload[key] for key in payload.files}
     merged.update(arrays)
     merged["version"] = np.asarray("1.3")
-    metrics = json.loads(str(payload["metrics_json"]))
+    metrics = json.loads(str(merged["metrics_json"]))
     metrics["gbm_weight"] = round(weight, 3)
+    metrics["test_mae_ensemble_goals"] = errors.mean(axis=0).round(4).tolist()
+    metrics["gbm_test_groups"] = {
+        group: {
+            "count": int(mask.sum()),
+            "mae": errors[mask].mean(axis=0).round(4).tolist() if mask.any() else None,
+        }
+        for group, mask in (("clubs", ~national), ("national", national))
+    }
     metrics["model_version"] = "1.3"
     merged["metrics_json"] = np.asarray(json.dumps(metrics, ensure_ascii=False))
-    np.savez_compressed(MODEL_PATH, **merged)
+    # Evitar que una escritura interrumpida deje inutilizable el modelo.
+    with TemporaryDirectory(dir=MODEL_PATH.parent) as directory:
+        candidate = Path(directory) / MODEL_PATH.name
+        np.savez_compressed(candidate, **merged)
+        candidate.replace(MODEL_PATH)
     METRICS_PATH.write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
     )

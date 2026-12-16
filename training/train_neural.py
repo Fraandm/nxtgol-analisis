@@ -523,6 +523,14 @@ def _subset_mae(
     return mae(prediction[mask], target[mask])
 
 
+def temporal_split(ts: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Particiones UTC comunes a la red y a los árboles."""
+    train_mask = ts < _parse_date("2026-07-01")
+    val_mask = (ts >= _parse_date("2026-07-01")) & (ts < _parse_date("2026-10-01"))
+    test_mask = ts >= _parse_date("2026-10-01")
+    return train_mask, val_mask, test_mask
+
+
 def main() -> int:
     started = time.perf_counter()
     X, Y, timestamps, metadata = build_samples()
@@ -530,9 +538,7 @@ def main() -> int:
     national = np.asarray(
         metadata.get("national") or [False] * len(X), dtype=bool
     )
-    train_mask = ts < _parse_date("2026-07-01")
-    val_mask = (ts >= _parse_date("2026-07-01")) & (ts < _parse_date("2026-10-01"))
-    test_mask = ts >= _parse_date("2026-10-01")
+    train_mask, val_mask, test_mask = temporal_split(ts)
     print(
         f"Split: train={int(train_mask.sum())} val={int(val_mask.sum())} "
         f"test={int(test_mask.sum())} · selecciones="

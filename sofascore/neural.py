@@ -340,48 +340,50 @@ def _load_model() -> Optional[Dict[str, Any]]:
     if _MODEL_CACHE["mtime"] == mtime and _MODEL_CACHE["model"] is not None:
         return _MODEL_CACHE["model"]
     try:
-        payload = np.load(MODEL_PATH, allow_pickle=True)
-        model: Dict[str, Any] = {
-            "feature_mean": np.asarray(payload["feature_mean"], dtype=np.float32),
-            "feature_std": np.asarray(payload["feature_std"], dtype=np.float32),
-            "feature_names": tuple(str(value) for value in payload["feature_names"]),
-            "target_names": tuple(str(value) for value in payload["target_names"]),
-            "context_defaults": np.asarray(
-                payload["context_defaults"], dtype=np.float32
-            ),
-            "elo_history": json.loads(str(payload["elo_history_json"])),
-            "blend_weights": np.asarray(
-                payload["blend_weights"], dtype=np.float32
-            ),
-            "ensemble": int(payload["ensemble"]),
-            "n_layers": int(payload["n_layers"]),
-            "version": str(payload["version"]),
-            "metrics": json.loads(str(payload["metrics_json"])),
-            "weights": [],
-            "biases": [],
-        }
-        for index in range(model["ensemble"]):
-            weights = []
-            biases = []
-            for layer in range(model["n_layers"]):
-                weights.append(
-                    np.asarray(
-                        payload[f"w_{index}_{layer}"], dtype=np.float32
+        with np.load(MODEL_PATH, allow_pickle=False) as payload:
+            model: Dict[str, Any] = {
+                "feature_mean": np.asarray(payload["feature_mean"], dtype=np.float32),
+                "feature_std": np.asarray(payload["feature_std"], dtype=np.float32),
+                "feature_names": tuple(str(value) for value in payload["feature_names"]),
+                "target_names": tuple(str(value) for value in payload["target_names"]),
+                "context_defaults": np.asarray(
+                    payload["context_defaults"], dtype=np.float32
+                ),
+                "elo_history": json.loads(str(payload["elo_history_json"])),
+                "blend_weights": np.asarray(
+                    payload["blend_weights"], dtype=np.float32
+                ),
+                "ensemble": int(payload["ensemble"]),
+                "n_layers": int(payload["n_layers"]),
+                "version": str(payload["version"]),
+                "metrics": json.loads(str(payload["metrics_json"])),
+                "weights": [],
+                "biases": [],
+            }
+            for index in range(model["ensemble"]):
+                weights = []
+                biases = []
+                for layer in range(model["n_layers"]):
+                    weights.append(
+                        np.asarray(
+                            payload[f"w_{index}_{layer}"], dtype=np.float32
+                        )
                     )
-                )
-                biases.append(
-                    np.asarray(
-                        payload[f"b_{index}_{layer}"], dtype=np.float32
+                    biases.append(
+                        np.asarray(
+                            payload[f"b_{index}_{layer}"], dtype=np.float32
+                        )
                     )
-                )
-            model["weights"].append(weights)
-            model["biases"].append(biases)
-        model["gbm_weight"] = (
-            float(payload["gbm_weight"]) if "gbm_weight" in payload else 0.0
-        )
-        if model["gbm_weight"] > 0.0 and "gbm_home_n_trees" in payload:
-            model["gbm_home"] = _load_forest(payload, "gbm_home")
-            model["gbm_away"] = _load_forest(payload, "gbm_away")
+                model["weights"].append(weights)
+                model["biases"].append(biases)
+            model["gbm_weight"] = (
+                float(payload["gbm_weight"]) if "gbm_weight" in payload else 0.0
+            )
+            if not 0.0 <= model["gbm_weight"] <= 1.0:
+                return None
+            if model["gbm_weight"] > 0.0:
+                model["gbm_home"] = _load_forest(payload, "gbm_home")
+                model["gbm_away"] = _load_forest(payload, "gbm_away")
     except (OSError, KeyError, ValueError):
         return None
     _MODEL_CACHE["mtime"] = mtime
