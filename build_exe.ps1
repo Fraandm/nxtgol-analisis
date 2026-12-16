@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) {
     & $python @pythonArgs -m pip install --disable-pip-version-check pyinstaller
 }
 
-& $python @pythonArgs -c "from curl_cffi import requests; import numpy, tzdata"
+& $python @pythonArgs -c "from curl_cffi import requests; import numpy, tzdata, cryptography.hazmat.primitives.asymmetric.ed25519"
 if ($LASTEXITCODE -ne 0) {
     throw "Comprueba las dependencias de requirements.txt antes de compilar."
 }

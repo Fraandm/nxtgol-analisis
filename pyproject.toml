@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = [
+    "cryptography>=41",
     "curl_cffi>=0.7.0",
     "numpy>=1.26",
     "tzdata>=2024.1; sys_platform == 'win32'",
