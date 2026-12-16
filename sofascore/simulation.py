@@ -30,7 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from . import neural, normalize
+from . import basic_rates, neural, normalize
 from .exceptions import SofaScoreError
 
 DEFAULT_ITERATIONS = 50_000
@@ -973,6 +973,17 @@ def build_model(analysis: Dict[str, Any]) -> Dict[str, Any]:
                 0.04,
                 0.65,
             )
+        estimates = basic_rates.estimate(analysis)
+        if estimates is not None:
+            neural_info["attack_model"] = "basic_poisson_v1"
+            for side, (goals, saved, off_target) in zip(("home", "away"), estimates):
+                block = model[side]
+                targets = float(goals + saved)
+                block["goals"] = float(goals)
+                block["shots"] = targets + float(off_target)
+                block["shots_on_target_p"] = targets / block["shots"]
+                block["expected_shots_on_target"] = targets
+                block["conversion"] = float(goals) / targets
         model["neural"] = neural_info
     else:
         model["neural"] = {"applied": False}
@@ -1118,18 +1129,27 @@ def run_simulation(
         block = model[side]
         current = current_stats.get(side) or {}
         shot_factor = match_tempo * tempo
-        shots = _negative_binomial(
-            rng,
-            block["shots"] * remaining,
-            block["dispersion"]["shots"],
-            shot_factor,
-        )
-        on_target = _beta_binomial(
-            rng, shots, block["shots_on_target_p"], concentration=22.0
-        )
-        goals = _beta_binomial(
-            rng, on_target, block["conversion"], concentration=35.0
-        )
+        if model["neural"].get("attack_model") == "basic_poisson_v1":
+            # El ritmo de los remates no debe multiplicar también la tasa de gol.
+            shots_mean = block["shots"] * remaining
+            target_mean = shots_mean * block["shots_on_target_p"]
+            goal_mean = target_mean * block["conversion"]
+            goals = rng.poisson(goal_mean, count)
+            on_target = goals + rng.poisson((target_mean - goal_mean) * shot_factor)
+            shots = on_target + rng.poisson((shots_mean - target_mean) * shot_factor)
+        else:
+            shots = _negative_binomial(
+                rng,
+                block["shots"] * remaining,
+                block["dispersion"]["shots"],
+                shot_factor,
+            )
+            on_target = _beta_binomial(
+                rng, shots, block["shots_on_target_p"], concentration=22.0
+            )
+            goals = _beta_binomial(
+                rng, on_target, block["conversion"], concentration=35.0
+            )
         corner_factor = (match_tempo ** CORNER_POWER) * (tempo ** CORNER_POWER)
         corners = _negative_binomial(
             rng,
