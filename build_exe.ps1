@@ -38,8 +38,14 @@ if ($LASTEXITCODE -ne 0) {
     & $python @pythonArgs -m pip install --disable-pip-version-check pyinstaller
 }
 
+& $python @pythonArgs -c "from curl_cffi import requests; import numpy, tzdata"
+if ($LASTEXITCODE -ne 0) {
+    throw "Comprueba las dependencias de requirements.txt antes de compilar."
+}
+
 Write-Host "Compilando SofaScore.exe..."
 & $python @pythonArgs -m PyInstaller --noconfirm --clean SofaScore.spec
+if ($LASTEXITCODE -ne 0) { throw "Fallo PyInstaller. Se conserva el ejecutable previo." }
 
 if (Test-Path "SofaScore.exe") {
     Remove-Item "SofaScore.exe" -Force

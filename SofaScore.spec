@@ -5,6 +5,15 @@ datas = []
 binaries = []
 hiddenimports = []
 from pathlib import Path
+import sys
+
+# Python 3.15 con GIL guarda la DLL de compatibilidad abi3t fuera de la
+# carpeta principal. El módulo nativo de curl_cffi la importa en Windows.
+if sys.platform == "win32":
+    compat = Path(sys.base_prefix) / "abi3t-compat" / "python3t.dll"
+    if compat.is_file():
+        binaries.append((str(compat), "."))
+
 _model_path = Path('sofascore/models/neural_model.npz')
 if _model_path.exists():
     datas.append((str(_model_path), 'sofascore/models'))
