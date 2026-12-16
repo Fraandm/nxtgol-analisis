@@ -1934,6 +1934,9 @@ function renderSimulation() {
 function simulationContext() {
   const analysis = state.analysis || {};
   const parts = [];
+  if (state.simulation?.model?.neural?.attack_model === "basic_poisson_v1") {
+    parts.push("Goles y remates estimados con forma y clasificación, sin xG");
+  }
   const status = lineupStatusLabel(analysis.lineups);
   parts.push(status === "Sin datos" ? "Sin alineaciones" : `Alineación ${status.toLowerCase()}`);
   if (analysis.referee?.name) {
