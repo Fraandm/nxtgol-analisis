@@ -173,7 +173,7 @@ También puedes usar `SofaScore.exe` con doble clic, `Iniciar SofaScore.cmd` o, 
 5. Abre **Simulación**, ajusta escenarios y semilla, y pulsa **Simular partido**.
 6. Consulta los KPI, el donut 1X2, los marcadores probables, las distribuciones, los mercados over/under, la matriz de marcadores y la validación real.
 7. Pulsa **Previa** para generar un documento listo para copiar, descargar o imprimir como PDF.
-8. Las predicciones se guardan solas en el **Cuaderno**.
+8. Las predicciones se guardan solas en el **Cuaderno**. Desde esta actualización, las métricas principales usan la última predicción guardada antes del inicio verificable de cada partido. El historial anterior sigue disponible. El desglose web de calibración compara las probabilidades previstas de local, empate y visitante con sus frecuencias reales por intervalos. En la web, **Actualizar** consulta hasta ocho marcadores pendientes por turno, con un minuto entre consultas al mismo encuentro.
 9. En **Explorador** consulta el historial, exporta CSV o abre la API local.
 10. En **Modelo** revisa la versión activa, el MAE por mercado y el peso de la red.
 
@@ -630,7 +630,7 @@ Métricas de la última prueba:
 | Faltas local | 2,96 | **2,93** | 3,04 |
 | Faltas visitante | 3,11 | **3,05** | 3,05 |
 
-En los **54 partidos de selecciones** del conjunto de prueba, el MAE de goles fue **0,90 / 0,90**, frente a **0,94 / 1,17** del baseline. El modelo también mejora claramente remates, remates al arco y córners en selecciones. La columna **Mezcla** es la que utiliza la simulación: combina la red con la referencia histórica usando el peso calibrado en validación. Con el ensamble de gradient boosting, el MAE de goles en test baja a **1,00 / 0,95**.
+En los **54 partidos de selecciones** del conjunto de prueba, el MAE de goles fue **0,90 / 0,90**, frente a **0,94 / 1,17** del baseline. La columna **Mezcla** combina la red con la referencia histórica. La [comparación temporal posterior](training/README.md#comparación-temporal-del-peso-gbm) no justificó cambiar el peso del 60 %. En el modelo 1.3 publicado, la red con gradient boosting obtuvo un MAE de goles de **1,00 / 0,95** (local / visitante). El conjunto de prueba se reutilizó durante el desarrollo. Estas cifras son exploratorias y no evalúan el flujo completo de contexto y Monte Carlo.
 
 Los pesos están en `sofascore/models/neural_model.npz` y el modelo se incluye en el ejecutable. Para reentrenar:
 
@@ -980,7 +980,7 @@ Las pruebas no hacen peticiones de red:
 python -m unittest discover -s tests -v
 ```
 
-Son 103 pruebas: normalización, fechas, zonas horarias, exportación, regiones, estadísticas de forma, análisis completo con un cliente falso, perfil del árbitro, xG y tasas concedidas, contexto de fuerza, red neuronal, ensamble de gradient boosting, exclusión de amistosos del entrenamiento, proyección de marcador en vivo, simulación condicionada al estado actual, validación de partidos finalizados y en vivo, caché de simulaciones y el motor Monte Carlo (reproducibilidad, coherencia, alineaciones, árbitro, percentiles, mercados y serialización).
+Las pruebas cubren normalización, fechas, zonas horarias, exportación, regiones, estadísticas de forma, análisis completo con un cliente falso, perfil del árbitro, xG y tasas concedidas, contexto de fuerza, red neuronal, ensamble de gradient boosting, exclusión de amistosos del entrenamiento, proyección de marcador en vivo, simulación condicionada al estado actual, validación de partidos finalizados y en vivo, caché de simulaciones y el motor Monte Carlo (reproducibilidad, coherencia, alineaciones, árbitro, percentiles, mercados y serialización).
 
 ---
 
