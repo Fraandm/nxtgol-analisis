@@ -624,6 +624,33 @@ function setMatchListBusy(busy) {
   $("#matchList")?.setAttribute("aria-busy", String(Boolean(busy)));
 }
 
+let updateTimer, updateAnnounced = false;
+async function refreshUpdates(manual = false) {
+  clearTimeout(updateTimer);
+  let info;
+  try {
+    info = await api("/api/updates", manual ? {method: "POST", body: {}} : {});
+  } catch {
+    info = {state: "error", message: "No se pudo consultar el estado."};
+  }
+  const busy = ["checking", "downloading"].includes(info.state);
+  const row = $("#updateRow");
+  if (row) {
+    row.style.display = info.state === "disabled" ? "none" : "flex";
+    row.hidden = info.state === "disabled";
+    $("#updateStatus").textContent = info.message || "";
+    $("#checkUpdates").disabled = busy || info.state === "ready";
+  }
+  clearTimeout(updateTimer);
+  if (info.state === "ready" && !updateAnnounced) {
+    updateAnnounced = true;
+    toast("Actualización de SofaScore", info.message, "info", 9000);
+  }
+  if (!["ready", "disabled"].includes(info.state)) {
+    updateTimer = setTimeout(refreshUpdates, busy ? 2000 : 60000);
+  }
+}
+
 function toast(title, message = "", kind = "info", timeout = 4600) {
   const root = $("#toastRoot");
   if (!root) return;
@@ -820,6 +847,7 @@ async function boot() {
   try {
     const data = await api("/api/bootstrap");
     state.boot = data;
+    refreshUpdates();
     state.prefs = { ...(data.preferences || {}) };
     state.favorites = { ...(state.prefs.favorites || {}) };
     state.timezone = state.prefs.timezone || "local";
@@ -3234,11 +3262,17 @@ function openSettings() {
       </div>
     </div>
     <div class="settings-section">
+      <div class="setting-row" id="updateRow" hidden>
+        <div class="setting-copy"><strong>Actualizaciones automáticas</strong><span id="updateStatus" role="status"></span></div>
+        <button class="soft-button" type="button" id="checkUpdates">Buscar ahora</button>
+      </div>
       <h3>Atajos</h3>
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px">${(state.boot?.shortcuts || []).map((shortcut) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--border);font-size:11px"><span style="color:var(--muted)">${esc(shortcut.action)}</span><kbd style="font-family:inherit;font-size:9px;color:var(--faint)">${esc(shortcut.keys)}</kbd></div>`).join("")}</div>
     </div>`,
     footer: `<span class="left" style="font-size:10px;color:var(--faint)">SofaScore v${esc(state.boot?.version || "")}</span><button class="primary-button" type="button" data-close-modal>Listo</button>`,
   });
+  $("#checkUpdates", modal)?.addEventListener("click", () => refreshUpdates(true));
+  refreshUpdates();
   bindThemeCards($("#settingsThemeGrid", modal));
   $("#settingAutoAnalyze", modal)?.addEventListener("change", (event) => {
     state.prefs.auto_analyze = event.target.checked;
