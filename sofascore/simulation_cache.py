@@ -73,8 +73,10 @@ def fingerprint(
     referee = analysis.get("referee") or {}
     teams = analysis.get("teams") or {}
     event_ids = {}
+    form = {}
     for side in ("home", "away"):
         rows = (teams.get(side) or {}).get("matches") or []
+        form[side] = rows[:10]
         event_ids[side] = sorted(
             str(row.get("event_id") or row.get("id"))
             for row in rows
@@ -103,6 +105,9 @@ def fingerprint(
         "standings": analysis.get("standings"),
         "h2h": analysis.get("h2h"),
         "events": event_ids,
+        "form": form,
+        "tournament": (match.get("tournament") or {}).get("id"),
+        "use_neural": analysis.get("use_neural", True),
     }
     live = simulation.live_state(analysis)
     if live is not None:
