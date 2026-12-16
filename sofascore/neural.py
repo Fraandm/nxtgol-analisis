@@ -119,7 +119,7 @@ COMPETITION_IDS = (
 COMPETITION_FEATURES = tuple(f"competition_{value}" for value in COMPETITION_IDS)
 NATIONAL_FEATURE = "is_national_match"
 
-FEATURE_NAMES: Tuple[str, ...] = tuple(
+BASE_FEATURE_NAMES: Tuple[str, ...] = tuple(
     [f"home_last10_{key}" for key in SIDE_METRICS_10]
     + [f"home_last5_{key}" for key in SIDE_METRICS_5]
     + [f"home_venue5_{key}" for key in SIDE_METRICS_5]
@@ -134,6 +134,41 @@ FEATURE_NAMES: Tuple[str, ...] = tuple(
     + list(COMPETITION_FEATURES)
     + [NATIONAL_FEATURE]
 )
+
+FORM_KEYS = ("weighted_goal_balance", "shot_share", "target_share",
+             "weighted_xg_balance", "xg_coverage")
+FEATURE_NAMES = BASE_FEATURE_NAMES + tuple(
+    f"{side}_{key}" for side in ("home", "away") for key in FORM_KEYS
+)
+
+
+def _recent_form(rows: Sequence[Dict[str, Any]]) -> List[float]:
+    """Semivida de cuatro partidos. Los pares incompletos no cuentan como ceros."""
+    balances = []
+    coverage = 0.0
+    for own, other, prior in (
+        ("goals_for", "goals_against", 2.0),
+        ("shots", "shots_against", 24.0),
+        ("shots_on_target", "shots_on_target_against", 8.0),
+        ("xg_for", "xg_against", 2.0),
+    ):
+        diff = volume = weight = 0.0
+        for i, row in enumerate(rows[:10]):
+            a, b = _number(row.get(own)), _number(row.get(other))
+            if a is None or b is None or min(a, b) < 0:
+                continue
+            w = 0.5 ** (i / 4)
+            diff += w * (a - b)
+            volume += w * (a + b)
+            weight += w
+        if own.startswith("shots"):
+            balances.append(0.5 + 0.5 * diff / (volume + prior))
+        else:
+            balances.append(diff / (weight + prior))
+        if own == "xg_for":
+            coverage = weight / sum(0.5 ** (i / 4) for i in range(10))
+    return balances + [coverage]
+
 
 TARGET_NAMES: Tuple[str, ...] = (
     "home_goals",
@@ -250,6 +285,7 @@ def build_feature_vector(
     home_lineup: Optional[Dict[str, Any]] = None,
     away_lineup: Optional[Dict[str, Any]] = None,
     competition_id: Optional[int] = None,
+    *, include_form: bool = True,
 ) -> np.ndarray:
     features: List[float] = []
     features.extend(_side_features(home_rows, True, home_context))
@@ -312,6 +348,9 @@ def build_feature_vector(
     features.append(
         1.0 if competition in regions.NATIONAL_TOURNAMENT_IDS else 0.0
     )
+    if include_form:
+        features.extend(_recent_form(home_rows))
+        features.extend(_recent_form(away_rows))
     return np.asarray(features, dtype=np.float32)
 
 
@@ -360,6 +399,8 @@ def _load_model() -> Optional[Dict[str, Any]]:
                 "weights": [],
                 "biases": [],
             }
+            if model["feature_names"] not in (BASE_FEATURE_NAMES, FEATURE_NAMES):
+                return None
             for index in range(model["ensemble"]):
                 weights = []
                 biases = []
@@ -505,6 +546,7 @@ def features_from_analysis(
         _lineup_summary_from_analysis(analysis, "home"),
         _lineup_summary_from_analysis(analysis, "away"),
         (match.get("tournament") or {}).get("id"),
+        include_form=model["feature_names"] == FEATURE_NAMES,
     )
 
 
