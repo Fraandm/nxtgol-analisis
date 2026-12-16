@@ -470,25 +470,18 @@ def _context_from_analysis(
         ((analysis or {}).get("teams") or {}).get(side) or {}
     ).get("matches") or []
     team_id = ((match.get(f"{side}_team") or {}).get("id"))
+    def standing_value(key: str) -> float:
+        number = _number(standing.get(key))
+        return float(default_map[key]) if number is None else number
+
     return {
-        "points_per_game": float(
-            standing.get("points_per_game", default_map["points_per_game"])
-        ),
-        "goal_difference_per_game": float(
-            standing.get(
-                "goal_difference_per_game",
-                default_map["goal_difference_per_game"],
-            )
-        ),
-        "position": float(
-            standing.get("position", default_map["position"])
-        ),
+        "points_per_game": standing_value("points_per_game"),
+        "goal_difference_per_game": standing_value("goal_difference_per_game"),
+        "position": standing_value("position"),
         "elo": elo_at(model, team_id, timestamp),
         "rest_days": rest_days(rows, timestamp, default_map["rest_days"]),
         "matches_played": float(
-            standing.get("matches", len(rows))
-            if standing
-            else len(rows)
+            standing["matches"] if _number(standing.get("matches")) is not None else len(rows)
         ),
     }
 
