@@ -24,6 +24,9 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
+      - name: Check Rust toolchain
+        run: cargo --version
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
