@@ -632,6 +632,12 @@ Métricas de la última prueba:
 
 En los **54 partidos de selecciones** del conjunto de prueba, el MAE de goles fue **0,90 / 0,90**, frente a **0,94 / 1,17** del baseline. La columna **Mezcla** combina la red con la referencia histórica. La [comparación temporal posterior](training/README.md#comparación-temporal-del-peso-gbm) no justificó cambiar el peso del 60 %. En el modelo 1.3 publicado, la red con gradient boosting obtuvo un MAE de goles de **1,00 / 0,95** (local / visitante). El conjunto de prueba se reutilizó durante el desarrollo. Estas cifras son exploratorias y no evalúan el flujo completo de contexto y Monte Carlo.
 
+### Goles y remates cuando faltan datos avanzados
+
+Desde 1.19.0, con la red activada, las ligas que no tienen una variable propia en el modelo usan una estimación adicional de ataque cuando faltan xG y alineaciones. Requiere clasificación y al menos cinco partidos con estadísticas básicas por equipo. Se excluyen las competiciones de selecciones y amistosos identificadas en el catálogo. El panel de simulación indica cuándo se aplica.
+
+Se estiman por separado los goles, los remates a puerta sin gol y el resto de remates. Esto reduce la frecuencia excesiva de marcadores 0-0. En una [evaluación histórica de 13 ligas externas](training/README.md#ataque-con-estadísticas-básicas), el Brier 1X2 pasó de 0,6371 a 0,6145. El resultado se refiere a partidos con información limitada.
+
 Los pesos están en `sofascore/models/neural_model.npz` y el modelo se incluye en el ejecutable. Para reentrenar:
 
 ```bash

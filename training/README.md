@@ -246,3 +246,42 @@ python -m training.validate_recalibration
 La descarga utiliza curl y el marcador diario de ESPN. Los proveedores pueden
 corregir resultados históricos. El informe incluye las huellas de los dos
 conjuntos procesados y del modelo. Los datos descargados quedan fuera de Git.
+
+### Ataque con estadísticas básicas
+
+Para el caso sin xG ni alineaciones, se ajustaron tres regresiones Poisson
+con penalización L2 sobre 8 521 encuentros de 2023/24 y 2024/25. Se usan
+las medias de los últimos diez partidos disponibles, localía y clasificación
+con contracción hacia la media. Se requieren cinco filas completas por equipo
+y al menos cinco partidos en la clasificación. Solo se aplica con apoyo
+neuronal habilitado en torneos ajenos a las columnas del modelo y fuera de
+las listas de selecciones y amistosos. Se mantienen los demás mercados.
+El ritmo compartido afecta a los remates sin gol. Los goles siguen una
+Poisson independiente y se suman a los tiros a puerta.
+
+Se reservó la campaña 2025/26 de las mismas 13 ligas externas para una
+comparación retrospectiva con el motor anterior, con 5 000 simulaciones por
+variante y partido. Se reconstruyó la tabla antes de la jornada y se usó Elo
+neutral sin H2H ni alineaciones. El modelo de referencia es posterior a esas
+fechas y se entrenó en otras competiciones. La comparación no es prospectiva.
+
+| Métrica en 4 177 encuentros | Anterior | Nuevo |
+|---|---:|---:|
+| Brier 1X2 | 0,6371 | 0,6145 |
+| Pérdida logarítmica | 1,0562 | 1,0240 |
+| Error absoluto de goles por equipo | 0,8971 | 0,8832 |
+| Error absoluto de remates por equipo | 4,3398 | 3,5719 |
+| Probabilidad del 0-0 | 20,77 % | 7,10 % |
+| Probabilidad del empate | 32,47 % | 24,61 % |
+
+El 7,09 % acabó 0-0 y el 26,48 % acabó en empate. El intervalo aproximado
+del 95 % del cambio de Brier fue de −0,0280 a −0,0171 al remuestrear
+408 bloques de liga y semana. El [informe](basic_rates_report.json)
+incluye el desglose por competición. No extrapolarlo a partidos con xG.
+
+Para reproducirlo, guardar los CSV de [Football-Data](https://www.football-data.co.uk/data.php)
+de las ligas de `training.validate_retrained.CODES` en `backups/sparse_goals`,
+por ejemplo `2324_E1.csv`, `2425_E1.csv` y `2526_E1.csv`.
+`python -m training.train_basic_rates` imprime los coeficientes de
+`sofascore/basic_rates.py` sin reemplazarlos. Ejecutar
+`python -m training.validate_basic_rates` para regenerar el informe.
