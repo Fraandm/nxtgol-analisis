@@ -9,8 +9,8 @@ Idea del modelo
 * Los goles se generan a partir de los remates: remates totales →
   remates al arco → goles. Así se cumple siempre
   ``goles <= remates al arco <= remates``.
-* Las paradas se derivan: las paradas de un equipo son los remates al
-  arco del rival que no acabaron en gol.
+* Para los minutos restantes se estiman paradas a partir de remates al
+  arco no convertidos. Se conservan las paradas observadas en directo.
 * Los remates, córners, faltas y tarjetas usan una binomial negativa
   (permite sobredispersión). Un factor latente compartido introduce
   correlación entre métricas del mismo partido.
@@ -23,25 +23,26 @@ Todo se calcula en CPU con NumPy vectorizado.
 from __future__ import annotations
 
 import math
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from . import basic_rates, neural, normalize
+from . import basic_rates, count_distribution, goal_distribution, neural, normalize
 from .exceptions import SofaScoreError
 
 DEFAULT_ITERATIONS = 50_000
 # Dos factores independientes Gamma(8, 1/8) elevados a 0,7.
-CORNER_POWER = 0.7
+CORNER_POWER = count_distribution.CORNER_POWER
 CORNER_TEMPO_MEAN = (
     math.gamma(8 + CORNER_POWER) / (math.gamma(8) * 8**CORNER_POWER)
 ) ** 2
 
 # Análogo para las dos intensidades Gamma(10, 1/10) de tarjetas.
-CARD_POWER = 0.8
+CARD_POWER = count_distribution.CARD_POWER
 CARD_INTENSITY_MEAN = (
     math.gamma(10 + CARD_POWER) / (math.gamma(10) * 10**CARD_POWER)
 ) ** 2
@@ -715,7 +716,7 @@ def _apply_context_adjustments(
     standings = (analysis or {}).get("standings") or {}
     h2h = (analysis or {}).get("h2h") or {}
     neural_applied = bool((model.get("neural") or {}).get("applied"))
-    if not neural_applied:
+    if not neural_applied and (model.get("neural") or {}).get("attack_model") != "score_only_poisson_v1":
         home_standing = standings.get("home") or {}
         away_standing = standings.get("away") or {}
         home_ppg = home_standing.get("points_per_game")
@@ -988,6 +989,15 @@ def build_model(analysis: Dict[str, Any]) -> Dict[str, Any]:
     else:
         model["neural"] = {"applied": False}
 
+    sparse = False
+    match = analysis.get("match") or {}
+    kickoff = match.get("start_timestamp")
+    if (os.environ.get("SOFASCORE_EXPERIMENTAL_1X2") == "1"
+            and match.get("status_type") == "notstarted" and not analysis.get("actual")
+            and isinstance(kickoff, (int, float)) and kickoff >= 1767225600):
+        from . import score_only
+        sparse = score_only.apply(analysis, model, CARD_INTENSITY_MEAN)
+
     lineup_info = _apply_lineup_adjustments(model, analysis)
     referee_info = _apply_referee_adjustments(model, analysis)
     context_info = _apply_context_adjustments(model, analysis)
@@ -1018,6 +1028,11 @@ def build_model(analysis: Dict[str, Any]) -> Dict[str, Any]:
     model["away"]["expected_goals_against"] = model["home"]["goals"]
 
     for side in ("home", "away"):
+        if sparse:
+            # Conservar las tasas de ataque sin redondear el producto de probabilidades.
+            for key in ("corners", "fouls"):
+                model[side][key] = round(float(model[side][key]), 3)
+            continue
         for key in ("goals", "shots", "corners", "cards", "fouls"):
             model[side][key] = round(float(model[side][key]), 3)
         model[side]["shots_on_target_p"] = round(
@@ -1043,6 +1058,8 @@ def _negative_binomial(
     dispersion: float,
     factor: np.ndarray,
 ) -> np.ndarray:
+    if mean <= 0:
+        return np.zeros_like(factor, dtype=np.int32)
     mu = np.maximum(mean * factor, 1e-6)
     probability = dispersion / (dispersion + mu)
     return rng.negative_binomial(dispersion, probability)
@@ -1054,9 +1071,7 @@ def _beta_binomial(
     probability: float,
     concentration: float,
 ) -> np.ndarray:
-    p = _clip(probability, 0.01, 0.99)
-    alpha = max(0.2, p * concentration)
-    beta = max(0.2, (1.0 - p) * concentration)
+    alpha, beta = goal_distribution.beta_shapes(probability, concentration)
     draw = rng.beta(alpha, beta, size=trials.shape[0])
     return rng.binomial(trials, draw)
 
@@ -1113,12 +1128,14 @@ def run_simulation(
 
     # Factores latentes: un partido abierto genera más remates/córners y
     # un partido intenso genera más faltas/tarjetas.
-    match_tempo = rng.gamma(8.0, 1.0 / 8.0, count)
-    home_tempo = rng.gamma(8.0, 1.0 / 8.0, count)
-    away_tempo = rng.gamma(8.0, 1.0 / 8.0, count)
-    match_intensity = rng.gamma(10.0, 1.0 / 10.0, count)
-    home_intensity = rng.gamma(10.0, 1.0 / 10.0, count)
-    away_intensity = rng.gamma(10.0, 1.0 / 10.0, count)
+    shape = goal_distribution.TEMPO
+    match_tempo = rng.gamma(shape, 1.0 / shape, count)
+    home_tempo = rng.gamma(shape, 1.0 / shape, count)
+    away_tempo = rng.gamma(shape, 1.0 / shape, count)
+    intensity_shape = count_distribution.INTENSITY
+    match_intensity = rng.gamma(intensity_shape, 1.0 / intensity_shape, count)
+    home_intensity = rng.gamma(intensity_shape, 1.0 / intensity_shape, count)
+    away_intensity = rng.gamma(intensity_shape, 1.0 / intensity_shape, count)
 
     samples: Dict[str, np.ndarray] = {}
 
@@ -1129,7 +1146,7 @@ def run_simulation(
         block = model[side]
         current = current_stats.get(side) or {}
         shot_factor = match_tempo * tempo
-        if model["neural"].get("attack_model") == "basic_poisson_v1":
+        if goal_distribution.poisson_attack(model):
             # El ritmo de los remates no debe multiplicar también la tasa de gol.
             shots_mean = block["shots"] * remaining
             target_mean = shots_mean * block["shots_on_target_p"]
@@ -1145,10 +1162,10 @@ def run_simulation(
                 shot_factor,
             )
             on_target = _beta_binomial(
-                rng, shots, block["shots_on_target_p"], concentration=22.0
+                rng, shots, block["shots_on_target_p"], concentration=goal_distribution.TARGET_CONCENTRATION
             )
             goals = _beta_binomial(
-                rng, on_target, block["conversion"], concentration=35.0
+                rng, on_target, block["conversion"], concentration=goal_distribution.CONVERSION_CONCENTRATION
             )
         corner_factor = (match_tempo ** CORNER_POWER) * (tempo ** CORNER_POWER)
         corners = _negative_binomial(
@@ -1187,13 +1204,9 @@ def run_simulation(
             fouls + current.get("fouls", 0)
         ).astype(np.int32)
 
-    # Coherencia: las paradas son remates al arco del rival no convertidos.
-    samples["home_saves"] = np.maximum(
-        samples["away_shots_on_target"] - samples["away_goals"], 0
-    ).astype(np.int32)
-    samples["away_saves"] = np.maximum(
-        samples["home_shots_on_target"] - samples["home_goals"], 0
-    ).astype(np.int32)
+        rival = "away" if side == "home" else "home"
+        observed = current_stats[rival].get("saves", 0)
+        samples[f"{rival}_saves"] = (observed + on_target - goals).astype(np.int32)
 
     samples["total_goals"] = samples["home_goals"] + samples["away_goals"]
     samples["total_shots"] = samples["home_shots"] + samples["away_shots"]
@@ -1269,70 +1282,6 @@ def _histogram(
     }
 
 
-def _percentiles(values: np.ndarray) -> Dict[str, float]:
-    array = np.asarray(values, dtype=float)
-    return {
-        "p10": round(float(np.percentile(array, 10)), 2),
-        "p25": round(float(np.percentile(array, 25)), 2),
-        "median": round(float(np.median(array)), 2),
-        "p75": round(float(np.percentile(array, 75)), 2),
-        "p90": round(float(np.percentile(array, 90)), 2),
-        "p99": round(float(np.percentile(array, 99)), 2),
-        "mean": round(float(np.mean(array)), 2),
-    }
-
-
-def _over_under(values: np.ndarray, lines: Iterable[float]) -> Dict[str, Any]:
-    array = np.asarray(values)
-    result: Dict[str, Any] = {}
-    for line in lines:
-        over = float(np.mean(array > line))
-        result[f"{line}"] = {
-            "over": round(over, 4),
-            "under": round(1.0 - over, 4),
-            "line": line,
-        }
-    return result
-
-
-def _score_matrix(home_goals: np.ndarray, away_goals: np.ndarray) -> Dict[str, Any]:
-    limit = 6
-    home = np.clip(home_goals, 0, limit).astype(np.int64)
-    away = np.clip(away_goals, 0, limit).astype(np.int64)
-    matrix = np.zeros((limit + 1, limit + 1), dtype=np.int64)
-    np.add.at(matrix, (home, away), 1)
-    total = max(1, len(home_goals))
-    return {
-        "labels": [str(index) for index in range(limit)] + [f"{limit}+"],
-        "probabilities": [
-            [round(float(value) / total, 5) for value in row] for row in matrix
-        ],
-        "max_goals": limit,
-    }
-
-
-def _top_scorelines(
-    home_goals: np.ndarray, away_goals: np.ndarray, limit: int = 8
-) -> List[Dict[str, Any]]:
-    pairs = np.stack([home_goals, away_goals], axis=1)
-    unique, counts = np.unique(pairs, axis=0, return_counts=True)
-    order = np.argsort(-counts)[:limit]
-    total = max(1, len(home_goals))
-    rows = []
-    for index in order:
-        home = int(unique[index][0])
-        away = int(unique[index][1])
-        rows.append(
-            {
-                "score": f"{home}-{away}",
-                "home": home,
-                "away": away,
-                "probability": round(float(counts[index]) / total, 5),
-            }
-        )
-    return rows
-
-
 def _score_pair(score: Any) -> Optional[Tuple[int, int]]:
     """Convierte ``"2-1"`` en ``(2, 1)``; devuelve ``None`` si no es válido."""
     if not isinstance(score, str) or "-" not in score:
@@ -1369,10 +1318,16 @@ def live_state(analysis: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = actual.get(side) or {}
         stats[side] = {
             key: int(round(float(row[key])))
-            if isinstance(row.get(key), (int, float)) and row.get(key) is not None
+            if isinstance(row.get(key), (int, float)) and math.isfinite(row[key]) and row[key] >= 0
             else 0
             for key in LIVE_STAT_KEYS
         }
+    for side, rival, conceded in (("home", "away", score[1]), ("away", "home", score[0])):
+        saves = (actual.get(side) or {}).get("saves")
+        if isinstance(saves, (int, float)) and math.isfinite(saves) and saves >= 0:
+            stats[side]["saves"] = int(round(saves))
+        else:
+            stats[side]["saves"] = max(0, stats[rival]["shots_on_target"] - conceded)
     return {
         "minute": minute,
         "remaining": 1.0 - minute / 90.0,
@@ -1467,11 +1422,11 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
     for side, rival in (("home", "away"), ("away", "home")):
         other = expected[rival]
         expected[side]["goals_against"] = other["goals_for"]
-        saves = other["shots_on_target"] - other["goals_for"]
-        if state and state["stats"][rival]["shots_on_target"] < state["current"][rival]:
-            # Con estadísticas en vivo incompletas el simulador trunca a cero.
-            saves = float(np.mean(samples[f"{side}_saves"]))
-        expected[side]["saves"] = saves
+        block = result.model[rival]
+        observed = state["stats"][side]["saves"] if state else 0
+        expected[side]["saves"] = observed + (
+            remaining * block["shots"] * block["shots_on_target_p"] * (1 - block["conversion"])
+        )
 
     totals_mean = {
         ("goals" if key == "goals_for" else key): round(value + expected["away"][key], 2)
@@ -1482,41 +1437,24 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
         for side in ("home", "away")
     ]
 
-    totals_percentiles = {
-        key: _percentiles(samples[f"total_{key}"])
-        for key in (
-            "goals",
-            "corners",
-            "cards",
-            "shots",
-            "shots_on_target",
-            "fouls",
-            "saves",
-        )
-    }
-
-    winner = {
-        "home": round(float(np.mean(samples["home_goals"] > samples["away_goals"])), 4),
-        "draw": round(float(np.mean(samples["home_goals"] == samples["away_goals"])), 4),
-        "away": round(float(np.mean(samples["home_goals"] < samples["away_goals"])), 4),
-    }
-    btts = round(
-        float(
-            np.mean(
-                (samples["home_goals"] > 0) & (samples["away_goals"] > 0)
-            )
-        ),
-        4,
+    joint = goal_distribution.joint_scores(result.model, remaining)
+    goals = goal_distribution.markets(
+        joint,
+        state["current"] if state else {"home": 0, "away": 0},
+        OVER_UNDER_LINES["goals"],
     )
-    clean_sheets = {
-        "home": round(float(np.mean(samples["away_goals"] == 0)), 4),
-        "away": round(float(np.mean(samples["home_goals"] == 0)), 4),
-    }
-
-    over_under = {
-        key: _over_under(samples[f"total_{key}"], lines)
-        for key, lines in OVER_UNDER_LINES.items()
-    }
+    over_under, team_saves, percentiles = count_distribution.markets(
+        result.model, state, OVER_UNDER_LINES, TEAM_SAVE_LINES
+    )
+    over_under["goals"] = goals["goals"]
+    score_ranges = count_distribution.score_quantiles(
+        joint, state["current"] if state else {"home": 0, "away": 0}
+    )
+    for side, means in (("home", expected_home), ("away", expected_away), ("total", totals_mean)):
+        percentiles[side]["goals"] = score_ranges[side]
+        for metric, values in percentiles[side].items():
+            source = "goals_for" if side != "total" and metric == "goals" else metric
+            values["mean"] = means[source]
 
     histograms = {
         "goals": _histogram(
@@ -1566,44 +1504,14 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
         "home": {
             "name": home_model["name"],
             "expected": expected_home,
-            "over_under": {
-                "saves": _over_under(
-                    samples["home_saves"], TEAM_SAVE_LINES
-                )
-            },
-            "percentiles": {
-                key: _percentiles(samples[f"home_{key}"])
-                for key in (
-                    "goals",
-                    "corners",
-                    "cards",
-                    "shots",
-                    "shots_on_target",
-                    "fouls",
-                    "saves",
-                )
-            },
+            "over_under": {"saves": team_saves["home"]},
+            "percentiles": percentiles["home"],
         },
         "away": {
             "name": away_model["name"],
             "expected": expected_away,
-            "over_under": {
-                "saves": _over_under(
-                    samples["away_saves"], TEAM_SAVE_LINES
-                )
-            },
-            "percentiles": {
-                key: _percentiles(samples[f"away_{key}"])
-                for key in (
-                    "goals",
-                    "corners",
-                    "cards",
-                    "shots",
-                    "shots_on_target",
-                    "fouls",
-                    "saves",
-                )
-            },
+            "over_under": {"saves": team_saves["away"]},
+            "percentiles": percentiles["away"],
         },
     }
 
@@ -1616,6 +1524,8 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
             "start_time": match.get("start_time"),
             "window": (result.analysis or {}).get("window"),
             "season": (result.analysis or {}).get("season"),
+            "goal_distribution": "integrated_v1",
+            "count_distribution": "integrated_v1",
             "iterations": result.iterations,
             "seed": result.seed,
             "elapsed_seconds": round(result.elapsed_seconds, 3),
@@ -1626,22 +1536,55 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
         "teams": expected_team,
         "totals": {
             "mean": totals_mean,
-            "percentiles": totals_percentiles,
+            "percentiles": percentiles["total"],
         },
         "probabilities": {
-            "winner": winner,
-            "btts": btts,
-            "clean_sheets": clean_sheets,
+            "winner": goals["winner"],
+            "win_margins": goals["win_margins"],
+            "btts": goals["btts"],
+            "clean_sheets": goals["clean_sheets"],
             "over_under": over_under,
         },
-        "scorelines": _top_scorelines(
-            samples["home_goals"], samples["away_goals"]
-        ),
-        "score_matrix": _score_matrix(
-            samples["home_goals"], samples["away_goals"]
-        ),
+        "scorelines": goals["scorelines"],
+        "score_matrix": goals["score_matrix"],
         "histograms": histograms,
     }
+    if (os.environ.get("SOFASCORE_EXPERIMENTAL_1X2") == "1"
+            and match.get("status_type") == "notstarted" and not state):
+        from . import experimental_strength, international
+        from .regions import is_national_match
+        if is_national_match(match):
+            scenarios = international.scenarios(match)
+            if scenarios:
+                summary["national_scenarios"] = scenarios
+        else:
+            from . import volume
+            kickoff = match.get("start_timestamp")
+            if (not result.analysis.get("actual") and isinstance(kickoff, (int, float))
+                    and kickoff >= 1767225600):
+                from . import keeper
+                stops = keeper.forecast(result.analysis)
+                if stops is not None:
+                    summary["experimental_saves"] = stops
+            # El ajuste de volúmenes usa datos hasta el cierre de 2025/26.
+            if (not result.analysis.get("actual") and isinstance(kickoff, (int, float))
+                    and kickoff >= 1782864000):
+                projection = volume.forecast(result.analysis)
+                if projection is not None:
+                    summary["experimental_volume"] = projection
+            from . import cup, continental
+            extra = cup.forecast(result.analysis)
+            if extra is None and isinstance(kickoff, (int, float)) and kickoff >= 1782864000:
+                extra, fallback = continental.forecast(result.analysis, OVER_UNDER_LINES)
+                if fallback and "experimental_volume" not in summary:
+                    # En la reserva de historiales cortos empeoraron las faltas.
+                    fallback["total"].pop("fouls")
+                    fallback["over"].pop("fouls")
+                    summary["experimental_volume"] = fallback
+            if extra is None and result.model["neural"].get("attack_model") != "score_only_poisson_v1":
+                extra = experimental_strength.forecast(result.analysis, result.model, joint, OVER_UNDER_LINES["goals"])
+            if extra is not None:
+                summary["experimental_1x2"] = extra
     actual = (result.analysis or {}).get("actual")
     if actual is not None:
         summary["actual"] = actual
@@ -1747,6 +1690,16 @@ def summary_rows(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
         )
 
     probabilities = summary.get("probabilities") or {}
+    for side, name in (("home", home_name), ("away", away_name)):
+        margins = (probabilities.get("win_margins") or {}).get(side) or {}
+        for key, label in (("one", "1 gol"), ("two_plus", "2 o más goles")):
+            if key in margins:
+                rows.append({
+                    "seccion": "Margen de victoria",
+                    "metrica": f"{name} por {label}",
+                    "local": None, "visitante": None, "total": None,
+                    "probabilidad": round(100 * margins[key], 2),
+                })
     btts = probabilities.get("btts")
     rows.append(
         {

@@ -439,6 +439,12 @@ class SimulationTests(unittest.TestCase):
             first = simulation.simulate_match(analysis, iterations=1000, seed=7)
             second = simulation.simulate_match(analysis, iterations=2000, seed=8)
             self.assertEqual(first["totals"]["mean"], second["totals"]["mean"])
+            for key in ("scorelines", "score_matrix"):
+                self.assertEqual(first[key], second[key])
+            a, b = first["probabilities"], second["probabilities"]
+            for key in ("winner", "btts", "clean_sheets", "win_margins"):
+                self.assertEqual(a[key], b[key])
+            self.assertEqual(a["over_under"]["goals"], b["over_under"]["goals"])
             for side in ("home", "away"):
                 self.assertEqual(first["teams"][side]["expected"],
                                  second["teams"][side]["expected"])
@@ -450,6 +456,21 @@ class SimulationTests(unittest.TestCase):
             draws = result.samples["total_" + key]
             self.assertAlmostEqual(mean, draws.mean(),
                                    delta=0.005 + 5 * draws.std() / np.sqrt(len(draws)))
+
+    def test_integrated_probabilities_match_independent_samples(self):
+        for actual in (None, {"status": "live", "minute": 58, "score": "0-1"}):
+            result = simulation.run_simulation(dict(ANALYSIS, actual=actual), 100000, 317)
+            p = result.summary()["probabilities"]
+            h, a = result.samples["home_goals"], result.samples["away_goals"]
+            for side, mask in (("home", h > a), ("away", a > h), ("draw", a == h)):
+                self.assertAlmostEqual(p["winner"][side], mask.mean(), delta=.009)
+            self.assertAlmostEqual(p["btts"], ((h > 0) & (a > 0)).mean(), delta=.009)
+            self.assertAlmostEqual(p["over_under"]["goals"]["2.5"]["over"],
+                                   (h + a > 2.5).mean(), delta=.009)
+            for side, diff in (("home", h - a), ("away", a - h)):
+                margins = p["win_margins"][side]
+                self.assertAlmostEqual(margins["one"], (diff == 1).mean(), delta=.009)
+                self.assertAlmostEqual(sum(margins.values()), p["winner"][side])
 
     def test_totals_match_home_plus_away(self):
         totals = self.summary["totals"]["mean"]
@@ -556,6 +577,33 @@ class SimulationTests(unittest.TestCase):
         for item in summary["scorelines"]:
             self.assertGreaterEqual(item["home"], 2)
             self.assertGreaterEqual(item["away"], 1)
+
+    def test_live_saves_respect_official_counts_including_zero(self):
+        from sofascore.simulation_cache import fingerprint
+        actual = dict(status="live", minute=90, score="1-0",
+                      home=dict(shots_on_target=6, saves=0),
+                      away=dict(shots_on_target=4, saves=3))
+        analysis = dict(ANALYSIS, actual=actual)
+        key = fingerprint(analysis, 1000, 7)
+        result = simulation.run_simulation(analysis, 1000, 7)
+        self.assertTrue(np.all(result.samples["home_saves"] == 0))
+        self.assertTrue(np.all(result.samples["away_saves"] == 3))
+        self.assertEqual(result.summary()["totals"]["mean"]["saves"], 3)
+        actual["away"]["saves"] = None
+        self.assertNotEqual(key, fingerprint(analysis, 1000, 7))
+        fallback = simulation.run_simulation(analysis, 1000, 7)
+        self.assertTrue(np.all(fallback.samples["away_saves"] == 5))
+
+    def test_live_missing_target_stats_do_not_erase_future_saves(self):
+        actual = dict(status="live", minute=54, score="2-1", home=dict(saves=3))
+        data = dict(ANALYSIS, actual=actual)
+        r = simulation.run_simulation(data, 50000, 4)
+        expected = r.summary()["totals"]["mean"]["saves"]
+        self.assertEqual(expected, simulation.simulate_match(data, 1000, 99)["totals"]["mean"]["saves"])
+        np.testing.assert_array_equal(r.samples["away_saves"],
+            r.samples["home_shots_on_target"] - (r.samples["home_goals"] - 2))
+        self.assertGreaterEqual(r.samples["home_saves"].min(), 3)
+        self.assertAlmostEqual(expected, r.samples["total_saves"].mean(), delta=.05)
 
     def test_finished_matches_do_not_have_live_projection(self):
         analysis = copy.deepcopy(ANALYSIS)

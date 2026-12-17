@@ -31,4 +31,4 @@ build = ["pyinstaller>=6.16"]
 include = ["sofascore*"]
 
 [tool.setuptools.package-data]
-sofascore = ["models/*.npz", "web_ui/*"]
+sofascore = ["models/*.npz", "models/*.json", "web_ui/*"]

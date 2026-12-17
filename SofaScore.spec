@@ -17,6 +17,16 @@ if sys.platform == "win32":
 _model_path = Path('sofascore/models/neural_model.npz')
 if _model_path.exists():
     datas.append((str(_model_path), 'sofascore/models'))
+datas.append(('sofascore/models/experimental_national.json', 'sofascore/models'))
+datas.append(('sofascore/models/volume_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/cup_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/continental_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/local_totals_20261217.npz', 'sofascore/models'))
+datas.append(('sofascore/models/discipline_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/keeper_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/score_only_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/score_counts_20261217.json', 'sofascore/models'))
+datas.append(('sofascore/models/experimental_strength_20261216.json', 'sofascore/models'))
 _web_ui = Path('sofascore/web_ui')
 if _web_ui.exists():
     datas.append((str(_web_ui), 'sofascore/web_ui'))
