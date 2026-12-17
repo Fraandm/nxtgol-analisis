@@ -86,6 +86,26 @@ class SimulationCacheTests(unittest.TestCase):
             first, simulation_cache.fingerprint(ANALYSIS, 1000, 7)
         )
 
+    def test_full_window_invalidates_cached_prediction(self):
+        for window in (15, "all"):
+            with self.subTest(window=window), tempfile.TemporaryDirectory() as folder:
+                data = copy.deepcopy(ANALYSIS)
+                data["window"] = window
+                rows = [{"event_id": n, "shots": 10 + n} for n in range(15)]
+                data["teams"]["home"]["matches"] = rows
+                simulation_cache.save_simulation({"ok": True}, data, 1000, 42, directory=folder)
+
+                def cached():
+                    return simulation_cache.load_simulation(data, 1000, 42, directory=folder)
+
+                self.assertIsNotNone(cached())
+                rows[10], rows[11] = rows[11], rows[10]
+                self.assertIsNone(cached())
+                rows[10], rows[11] = rows[11], rows[10]
+                self.assertIsNotNone(cached())
+                rows[-1]["shots"] += 1
+                self.assertIsNone(cached())
+
     def test_expired_cache_is_ignored(self):
         summary = {"meta": {"iterations": 1000}}
         with tempfile.TemporaryDirectory() as tmp:

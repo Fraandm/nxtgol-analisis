@@ -72,19 +72,24 @@ def fingerprint(
     lineups = analysis.get("lineups")
     referee = analysis.get("referee") or {}
     teams = analysis.get("teams") or {}
-    event_ids = {}
-    form = {}
-    for side in ("home", "away"):
-        rows = (teams.get(side) or {}).get("matches") or []
-        form[side] = rows[:10]
-        event_ids[side] = sorted(
-            str(row.get("event_id") or row.get("id"))
-            for row in rows
-            if row.get("event_id") is not None or row.get("id") is not None
-        )
+    # El motor pondera toda la ventana en orden de recencia. Las correcciones
+    # estadísticas también importan aunque los identificadores sean idénticos.
+    form = {side: (teams.get(side) or {}).get("matches") or []
+            for side in ("home", "away")}
     payload = {
         "version": __version__,
         "analytic_means": 1,
+        "goal_distribution": "integrated_v1",
+        "count_distribution": "integrated_v1",
+        "national_snapshot": "20261117",
+        "volume_snapshot": "20261217-local-totals",
+        "keeper_snapshot": "20261217",
+        "score_only_snapshot": "20261217",
+        "cup_snapshot": "20261217",
+        "continental_snapshot": "20261217",
+        "match_status": match.get("status_type"),
+        "national_teams": [(match.get(s) or {}).get("id") for s in ("home_team", "away_team")],
+        "experimental_1x2": os.environ.get("SOFASCORE_EXPERIMENTAL_1X2") == "1",
         "neural_model": neural.model_version(),
         "match_id": match.get("id"),
         "start_timestamp": match.get("start_timestamp"),
@@ -101,12 +106,15 @@ def fingerprint(
             "id": referee.get("id"),
             "cards_per_match": referee.get("cards_per_match"),
             "fouls_per_match": referee.get("fouls_per_match"),
+            "sample": [(referee.get("sample") or {}).get(k)
+                       for k in ("matches", "fouls_per_match", "cards_per_match")],
         },
         "standings": analysis.get("standings"),
         "h2h": analysis.get("h2h"),
-        "events": event_ids,
         "form": form,
         "tournament": (match.get("tournament") or {}).get("id"),
+        "competition_context": [(match.get("tournament") or {}).get(k)
+                                for k in ("category", "country", "name")],
         "use_neural": analysis.get("use_neural", True),
     }
     live = simulation.live_state(analysis)
