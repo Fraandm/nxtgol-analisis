@@ -100,10 +100,27 @@
           <button class="icon-button" id="prevDay" type="button" title="Día anterior" aria-label="Día anterior">
             <span data-icon="chevron-left" aria-hidden="true"></span>
           </button>
-          <label class="date-field" title="Elegir fecha">
+          <button class="date-field" id="dateInput" type="button" aria-label="Elegir fecha" aria-expanded="false" aria-haspopup="dialog" aria-controls="dayPicker" popovertarget="dayPicker">
             <span data-icon="calendar" aria-hidden="true"></span>
-            <input type="date" id="dateInput" aria-label="Fecha">
-          </label>
+            <span id="selectedDate">Elegir fecha</span>
+            <span data-icon="chevron-down" aria-hidden="true"></span>
+          </button>
+          <section id="dayPicker" class="day-picker" popover="auto" role="dialog" aria-label="Elegir fecha de partidos">
+            <div class="picker-head">
+              <button class="picker-title" type="button" aria-expanded="false" aria-controls="pickerBody">
+                <span id="pickerTitle" aria-live="polite"></span>
+                <span data-icon="chevron-down" aria-hidden="true"></span>
+              </button>
+              <button type="button" data-step="-1" aria-label="Mes anterior"><span data-icon="chevron-left" aria-hidden="true"></span></button>
+              <button type="button" data-step="1" aria-label="Mes siguiente"><span data-icon="chevron-right" aria-hidden="true"></span></button>
+            </div>
+            <div id="pickerBody"></div>
+            <div class="picker-quick">
+              <button type="button" data-offset="-1">Ayer</button>
+              <button type="button" data-offset="0">Hoy</button>
+              <button type="button" data-offset="1">Mañana</button>
+            </div>
+          </section>
           <button class="icon-button" id="nextDay" type="button" title="Día siguiente" aria-label="Día siguiente">
             <span data-icon="chevron-right" aria-hidden="true"></span>
           </button>

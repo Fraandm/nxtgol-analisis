@@ -376,19 +376,162 @@ function formatLongDate(isoDate) {
   }
 }
 
-function dayKeyFromDate(isoDate) {
-  const date = new Date(`${isoDate}T12:00:00`);
-  date.setDate(date.getDate());
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function localDayKey(date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")].join("-");
 }
 
 function shiftDate(isoDate, days) {
-  const date = new Date(`${isoDate}T12:00:00`);
+  const date = new Date(isoDate + "T12:00:00");
   date.setDate(date.getDate() + days);
-  return dayKeyFromDate(date.toISOString().slice(0, 10));
+  return localDayKey(date);
+}
+
+function todayKey() {
+  return state.boot?.today || localDayKey(new Date());
+}
+
+function chooseDay(day) {
+  if (!day || day === state.date) return;
+  state.date = day;
+  updateDayCaption();
+  loadDay();
+}
+
+function bindDayPicker() {
+  const panel = $("#dayPicker");
+  const trigger = $("#dateInput");
+  const body = $("#pickerBody");
+  const title = $(".picker-title", panel);
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const name = new Date(2024, i, 1).toLocaleString("es-ES", { month: "long" });
+    return name[0].toUpperCase() + name.slice(1);
+  });
+  const weekdays = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+  let cursor, pickingMonth;
+
+  function position() {
+    const box = trigger.getBoundingClientRect();
+    const top = box.bottom + 8;
+    panel.style.left = Math.max(8, Math.min(box.left, innerWidth - panel.offsetWidth - 8)) + "px";
+    panel.style.top = Math.max(8, Math.min(top, innerHeight - panel.offsetHeight - 8)) + "px";
+  }
+
+  function render(focus = false) {
+    const year = cursor.getFullYear();
+    const month = cursor.getMonth();
+    $("#pickerTitle").textContent = pickingMonth ? "Elegir mes" : months[month] + " " + year;
+    title.setAttribute("aria-expanded", String(pickingMonth));
+    $$("[data-step]", panel).forEach(btn => {
+      btn.setAttribute("aria-label", (pickingMonth ? "Año" : "Mes") +
+        (btn.dataset.step === "1" ? " siguiente" : " anterior"));
+    });
+    const current = localDayKey(cursor);
+    if (pickingMonth) {
+      body.innerHTML = `<label class="picker-year">Año <input type="number" required min="1000" max="9999" value="${year}"></label>
+        <div class="picker-months">${months.map((name,i) =>
+          `<button type="button" data-month="${i}" aria-pressed="${month === i}">${name}</button>`).join("")}</div>`;
+    } else {
+      const first = new Date(year, month, 1, 12);
+      const offset = (first.getDay() + 6) % 7;
+      const weekCount = Math.ceil((offset + new Date(year, month + 1, 0).getDate()) / 7);
+      first.setDate(1 - offset);
+      const today = todayKey();
+      const days = Array.from({ length: weekCount * 7 }, (_, i) => {
+        const d = new Date(first);
+        d.setDate(first.getDate() + i);
+        const day = localDayKey(d);
+        const disabled = d.getFullYear() < 1000 || d.getFullYear() > 9999;
+        return `<button type="button" ${disabled ? "disabled" : ""} data-date="${day}" class="${d.getMonth() === month ? "" : "outside"}"
+          tabindex="${day === current ? 0 : -1}" aria-pressed="${day === state.date}"
+          ${day === today ? 'aria-current="date"' : ""} aria-label="${formatLongDate(day)} de ${d.getFullYear()}">${d.getDate()}</button>`;
+      });
+      body.innerHTML = `<div aria-hidden="true" class="picker-week">${weekdays.map(d => `<span>${d}</span>`).join("")}</div>
+        <div class="picker-days">${days.join("")}</div>`;
+    }
+    position();
+    if (focus) $(pickingMonth ? '[aria-pressed="true"]' : '[tabindex="0"]', body)?.focus({preventScroll:true});
+  }
+
+  function moveMonth(delta, focus = false) {
+    const next = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1, 12);
+    if (next.getFullYear() < 1000 || next.getFullYear() > 9999) return;
+    const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+    next.setDate(Math.min(cursor.getDate(), lastDay));
+    cursor = next;
+    render(focus);
+  }
+
+  panel.addEventListener("toggle", () => {
+    const open = panel.matches(":popover-open");
+    trigger.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    cursor = new Date((state.date || todayKey()) + "T12:00:00");
+    pickingMonth = false;
+    render(true);
+  });
+  window.addEventListener("resize", () => {
+    if (panel.matches(":popover-open")) position();
+  });
+  panel.addEventListener("click", event => {
+    const btn = event.target.closest("button");
+    if (!btn) return;
+    const { date, step, offset, month } = btn.dataset;
+    if (date || offset !== undefined) {
+      panel.hidePopover();
+      trigger.focus({preventScroll:true});
+      chooseDay(date || shiftDate(todayKey(), Number(offset)));
+    } else if (btn === title) {
+      pickingMonth = !pickingMonth;
+      render(true);
+    } else if (step) {
+      const year = $("input", body);
+      if (year && !year.reportValidity()) return;
+      const delta = year ? 12 * (year.valueAsNumber - cursor.getFullYear() + Number(step)) : Number(step);
+      moveMonth(delta);
+    } else if (month !== undefined) {
+      const input = $("input", body);
+      if (!input.reportValidity() || !input.value) return;
+      pickingMonth = false;
+      moveMonth(12 * (input.valueAsNumber - cursor.getFullYear()) + Number(month) - cursor.getMonth(), true);
+    }
+  });
+  panel.addEventListener("keydown", event => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (pickingMonth) {
+        pickingMonth = false;
+        render(true);
+      } else {
+        panel.hidePopover();
+        trigger.focus({preventScroll:true});
+      }
+      return;
+    }
+    if (event.key === "Enter" && event.target.matches("input")) {
+      event.preventDefault();
+      $('[aria-pressed="true"]', body).click();
+      return;
+    }
+    if (!event.target.matches("[data-date]")) return;
+    const dow = (cursor.getDay() + 6) % 7;
+    const steps = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-7, ArrowDown:7, Home:-dow, End:6-dow};
+    if (Object.hasOwn(steps, event.key)) {
+      event.preventDefault();
+      const next = new Date(cursor);
+      next.setDate(next.getDate() + steps[event.key]);
+      if (next.getFullYear() < 1000 || next.getFullYear() > 9999) return;
+      cursor = next;
+      render(true);
+    } else if (event.key === "PageUp" || event.key === "PageDown") {
+      event.preventDefault();
+      moveMonth((event.key === "PageUp" ? -1 : 1) * (event.shiftKey ? 12 : 1), true);
+    }
+  });
+  document.addEventListener("focusin", event => {
+    if (panel.matches(":popover-open") && !panel.contains(event.target) && event.target !== trigger) panel.hidePopover();
+  });
 }
 
 function matchDay(match) {
@@ -866,8 +1009,6 @@ async function boot() {
     setTheme(initialTheme, false);
     const version = $("#brandVersion");
     if (version) version.textContent = `v${data.version}`;
-    const dateInput = $("#dateInput");
-    if (dateInput) dateInput.value = state.date;
     buildStaticSelects();
     updateDayCaption();
     updateModelMini();
@@ -923,6 +1064,8 @@ function buildStaticSelects() {
 }
 
 function updateDayCaption() {
+  $("#selectedDate").textContent = state.date.split("-").reverse().join("/");
+  $("#dateInput").setAttribute("aria-label", "Elegir fecha, " + formatLongDate(state.date) + " de " + state.date.slice(0, 4));
   const caption = $("#dayCaption");
   if (caption) {
     const label = formatLongDate(state.date);
@@ -1456,8 +1599,6 @@ async function openMatchById(matchId, { switchDate = true } = {}) {
     setStatus(`Partido cargado: ${teamName(match.home_team)} vs ${teamName(match.away_team)}.`);
     if (switchDate && day && day !== state.date) {
       state.date = day;
-      const input = $("#dateInput");
-      if (input) input.value = day;
       updateDayCaption();
       const pending = loadDay();
       selectMatchObject({ ...match });
@@ -3621,36 +3762,15 @@ function bindEvents() {
   $("#settingsButton")?.addEventListener("click", openSettings);
   $("#teamSearchButton")?.addEventListener("click", openTeamSearch);
 
-  $("#prevDay")?.addEventListener("click", () => {
-    state.date = shiftDate(state.date, -1);
-    $("#dateInput").value = state.date;
-    updateDayCaption();
-    loadDay();
-  });
-  $("#nextDay")?.addEventListener("click", () => {
-    state.date = shiftDate(state.date, 1);
-    $("#dateInput").value = state.date;
-    updateDayCaption();
-    loadDay();
-  });
-  $("#todayButton")?.addEventListener("click", () => {
-    state.date = state.boot?.today || dayKeyFromDate(new Date().toISOString().slice(0, 10));
-    $("#dateInput").value = state.date;
-    updateDayCaption();
-    loadDay();
-  });
-  $("#emptyTodayButton")?.addEventListener("click", () => {
-    state.date = state.boot?.today || dayKeyFromDate(new Date().toISOString().slice(0, 10));
-    $("#dateInput").value = state.date;
-    updateDayCaption();
-    loadDay();
-  });
-  $("#dateInput")?.addEventListener("change", (event) => {
-    if (!event.target.value) return;
-    state.date = event.target.value;
-    updateDayCaption();
-    loadDay();
-  });
+  bindDayPicker();
+  $("#prevDay")?.addEventListener("click", () => chooseDay(shiftDate(state.date, -1)));
+  $("#nextDay")?.addEventListener("click", () => chooseDay(shiftDate(state.date, 1)));
+  for (const btn of $$("#todayButton, #emptyTodayButton")) {
+    btn.addEventListener("click", () => {
+      if (state.date === todayKey()) loadDay();
+      else chooseDay(todayKey());
+    });
+  }
 
   $("#regionSelect")?.addEventListener("change", (event) => {
     state.region = event.target.value;
@@ -4012,7 +4132,6 @@ function handleDetailClick(event) {
     const day = matchDay(state.selectedMatch);
     if (!day) return;
     state.date = day;
-    $("#dateInput").value = day;
     updateDayCaption();
     loadDay().then(() => selectMatchObject(state.selectedMatch));
     return;

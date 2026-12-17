@@ -775,34 +775,88 @@ svg {
   height: 38px;
   box-shadow: var(--shadow-xs);
   transition: border-color 150ms, box-shadow 150ms;
-}
-
-.date-field:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.date-field svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-}
-
-.date-field input {
-  border: 0;
-  outline: 0;
-  background: transparent;
+  color: var(--text);
   font-weight: 650;
   font-size: 13px;
-  letter-spacing: -0.01em;
-  width: 126px;
-  color: var(--text);
-  padding: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.date-field:hover, .date-field[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.date-field svg, .day-picker svg { width: 16px; height: 16px; display: block; }
+.date-field span:first-child { color: var(--accent); }
+.date-field span:last-child, .picker-title svg { color: var(--muted); }
+.date-field[aria-expanded="true"] span:last-child,
+.picker-title[aria-expanded="true"] svg { transform: rotate(180deg); }
 
-.date-field input::-webkit-calendar-picker-indicator {
-  opacity: 0.5;
-  cursor: pointer;
+.day-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(344px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 12px 14px 0;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 18px;
+  color: var(--text);
+  box-shadow: var(--shadow-lg), var(--shadow-md);
+  font-variant-numeric: tabular-nums;
+}
+.day-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 36px;
+  transition: background-color 120ms, color 120ms;
+}
+.day-picker button:hover { background: var(--surface-3); color: var(--text); }
+.day-picker button:focus-visible { outline-offset: -2px; }
+.picker-head { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.picker-head [data-step] { width: 36px; color: var(--text); }
+.day-picker .picker-title { gap: 6px; margin-right: auto; font-size: 16px; font-weight: 700; padding: 0 8px; }
+.picker-week, .picker-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); text-align: center; }
+.picker-week { color: var(--muted); font-size: 11px; font-weight: 650; line-height: 30px; }
+.picker-days { row-gap: 2px; }
+.picker-days button { position: relative; min-height: 40px; margin: 0 2px; }
+.picker-days .outside { color: var(--muted); font-weight: 400; }
+.day-picker [aria-current="date"] { color: var(--accent); font-weight: 750; }
+.picker-days [aria-current="date"]::after {
+  content: ""; position: absolute; bottom: 5px; width: 4px; height: 4px;
+  border-radius: 50%; background: currentColor;
+}
+.day-picker button[aria-pressed="true"] {
+  background: var(--accent); color: var(--accent-fg);
+  font-weight: 750; outline-offset: 1px;
+}
+.picker-quick {
+  display: grid; grid-template-columns: repeat(3,1fr); gap: 6px;
+  margin: 12px -14px 0; padding: 10px 14px; border-top: 1px solid var(--border);
+}
+.picker-quick button { font-weight: 650; font-size: 12px; }
+.picker-quick [data-offset="0"] { background: var(--accent-soft); color: var(--accent); }
+.picker-months { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; }
+.picker-months button { min-height: 48px; background: var(--surface-2); }
+.picker-year { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 8px 0 14px; color: var(--muted); font-size: 13px; }
+.picker-year input { border: 1px solid var(--border); border-radius: 8px; text-align: center; width: 90px; height: 36px; background: var(--surface-2); font-weight: 650; color: var(--text); }
+@media (pointer: coarse) {
+  .day-picker { width: min(364px, calc(100vw - 16px)); }
+  .day-picker button { min-height: 44px; }
+  .picker-days button { margin: 0; }
+}
+@media (max-height: 520px) {
+  .picker-days button { min-height: 32px; }
+  .picker-days [aria-current="date"]::after { bottom: 2px; }
 }
 
 .day-caption {
@@ -4884,9 +4938,7 @@ svg {
     flex: 1 1 auto;
   }
 
-  .date-field input {
-    width: 115px;
-  }
+  .date-field { gap: 5px; padding: 0 8px; }
 
   .statusbar {
     padding: 0 12px;
