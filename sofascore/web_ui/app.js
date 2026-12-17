@@ -1952,7 +1952,7 @@ function renderSimulation() {
       <div class="sim-empty">
         <div class="empty-icon" style="margin:0 auto 10px">${icon("chart")}</div>
         <strong style="color:var(--text)">Monte Carlo con NumPy</strong>
-        <div style="margin-top:5px">Genera miles de escenarios para obtener probabilidades, marcadores y mercados. No es una predicción garantizada.</div>
+        <div style="margin-top:5px">Las probabilidades, las medias y los percentiles se mantienen al cambiar la semilla. El número de simulaciones controla el detalle de los histogramas.</div>
         <button class="primary-button" type="button" data-action="run-simulation" style="margin-top:14px">${icon("play")}Ejecutar simulación</button>
       </div>`;
   }
@@ -1992,6 +1992,41 @@ function renderSimulationProgress() {
   </div>`;
 }
 
+function renderVolumeComparison(volume, mean, homeName, awayName) {
+  if (!volume) return "";
+  const metrics = [["shots", "Remates"], ["shots_on_target", "Remates al arco"],
+    ["fouls", "Faltas"], ["corners", "Córners"]];
+  return `<details open class="chart-card" style="margin:10px 0">
+    <summary style="cursor:pointer">Proyección experimental · Estadísticas del partido</summary>
+    <div class="table-wrap"><table class="mae-table">
+      <thead><tr><th>Estadística</th>${volume.totals_only ? "" : `<th class="num">${esc(homeName)}</th><th class="num">${esc(awayName)}</th>`}
+        <th class="num">Total ajustado</th><th class="num">Total base</th><th>Probabilidad de superar cada línea</th></tr></thead>
+      <tbody>${metrics.filter(([key]) => volume.over[key]).map(([key, label]) => `<tr><th scope="row">${label}</th>
+        ${volume.totals_only ? "" : `<td class="num">${fmt(volume.home[key],2)}</td><td class="num">${fmt(volume.away[key],2)}</td>`}
+        <td class="num"><strong>${fmt(volume.total[key],2)}</strong></td><td class="num">${fmt(mean[key],2)}</td>
+        <td>${Object.entries(volume.over[key]).map(([line,p]) =>
+          `<span style="display:inline-block;margin-right:12px">+${fmt(Number(line),1)} <strong>${pct(p,1)}</strong></span>`).join("")}</td></tr>`).join("")}</tbody>
+    </table></div>
+    ${volume.referee_matches ? `<div class="inline-note">Faltas ajustadas con ${esc(volume.referee_matches)} partidos del árbitro en la competición. El reparto por equipo conserva la proporción prevista.</div>` : ""}
+    <div class="inline-note">${volume.continental ? "Historial limitado. Los totales usan partidos europeos y la forma reciente. Las faltas conservan la estimación base." : volume.totals_only ? "Historial parcial. Los totales usan los últimos partidos de ambos equipos, sin clasificación ni tarjetas." : "Estimaciones según forma, localía y rival."} Las probabilidades se basan en errores históricos de ligas europeas. Los gráficos y el cuaderno mantienen el modelo base.</div>
+  </details>`;
+}
+
+function renderKeeperComparison(stops, homeName, awayName) {
+  if (!stops) return "";
+  return `<details class="chart-card" style="margin:10px 0">
+    <summary style="cursor:pointer">Paradas previstas · ${fmt(stops.total.mean, 2)} en total</summary>
+    <div class="table-wrap"><table class="mae-table">
+      <thead><tr><th>Equipo</th><th class="num">Paradas</th><th>Probabilidad de superar cada línea</th></tr></thead>
+      <tbody>${[["home",homeName],["away",awayName],["total","Partido"]].map(([s,name]) =>
+        `<tr><th scope="row">${esc(name)}</th><td class="num">${fmt(stops[s].mean,2)}</td>
+        <td>${Object.entries(stops[s].over).map(([line,p]) =>
+          `<span style="display:inline-block;margin-right:12px">+${fmt(Number(line),1)} <strong>${pct(p,1)}</strong></span>`).join("")}</td></tr>`
+      ).join("")}</tbody></table></div>
+    <div class="inline-note">Proyección experimental basada en paradas registradas y remates del rival. Los gráficos y el cuaderno usan la simulación base.</div>
+  </details>`;
+}
+
 function renderSimulationResults(summary) {
   const teams = summary.teams || {};
   const home = teams.home || {};
@@ -2008,11 +2043,15 @@ function renderSimulationResults(summary) {
   const over25 = Number(overUnder.goals?.["2.5"]?.over || 0);
   const homeName = home.name || "Local";
   const awayName = away.name || "Visitante";
-  const topSide = ["home", "draw", "away"].reduce((best, side) =>
-    Number(winner[side] || 0) > Number(winner[best] || 0) ? side : best,
-  );
-  const topLabel = topSide === "home" ? homeName : topSide === "away" ? awayName : "Empate";
-  const topProbability = Number(winner[topSide] || 0);
+  const ranked = ["home", "draw", "away"].map(side => ({
+    side, probability: Number(winner[side] || 0),
+    label: {home: homeName, draw: "Empate", away: awayName}[side],
+  })).sort((a, b) => b.probability - a.probability);
+  const [first, second] = ranked;
+  const topProbability = first.probability;
+  const gap = (topProbability - second.probability) * 100;
+  const topLabel = gap < 0.05 ? "Sin favorito" : first.label;
+  const margins = probabilities.win_margins;
   const cornersPercentiles = percentiles.corners || {};
   const live = summary.live || null;
   const kpis = `
@@ -2020,7 +2059,7 @@ function renderSimulationResults(summary) {
       ${live ? kpiCard("Marcador esperado", live.expected_now_score, `min ${fmt(live.minute, 0)} · actual ${live.current_score}`, "var(--accent-2)") : ""}
       ${live ? kpiCard("Proyección final", live.expected_final_score, `faltan ${fmt(live.remaining_goals?.home)} · ${fmt(live.remaining_goals?.away)} goles`, "var(--good)") : ""}
       ${kpiCard("Goles", fmt(mean.goals), `L ${fmt(homeExpected.goals_for)} · V ${fmt(awayExpected.goals_for)}`, "var(--accent)")}
-      ${kpiCard("Resultado", pct(topProbability), `gana ${shortName(topLabel, 12)}`, "var(--home)")}
+      ${kpiCard("Resultado", pct(topProbability, 1), shortName(topLabel, 16), "var(--accent)")}
       ${kpiCard("Ambos marcan", pct(btts), "sí / no", "var(--good)")}
       ${kpiCard("Over 2,5", pct(over25), "goles", "var(--warn)")}
       ${kpiCard("Córners", fmt(mean.corners), `P10–P90 ${fmtInt(cornersPercentiles.p10)}–${fmtInt(cornersPercentiles.p90)}`, "var(--accent-2)")}
@@ -2043,7 +2082,35 @@ function renderSimulationResults(summary) {
   const market = overUnder[state.simMarket] || overUnder.goals || {};
   const actual = summary.actual || state.analysis?.actual;
   const validation = renderValidation(actual, summary);
-  return `${kpis}
+  const sparse = summary.model?.neural?.attack_model === "score_only_poisson_v1";
+  const sparseNotice = sparse ? `<div class="inline-note" style="margin:10px 0">
+    ${icon("info")} Sin datos de remates. El 1X2 experimental usa ${summary.model.neural.input === "table" ? "marcadores y clasificación" : "solo marcadores previos"}. Las proyecciones de estadísticas tienen mayor incertidumbre.
+  </div>` : "";
+  const continental = summary.experimental_1x2?.continental;
+  const cupTiers = summary.experimental_1x2?.cup_tiers;
+  const alternative = summary.experimental_1x2?.winner;
+  const comparison = alternative ? `<details class="chart-card" style="margin:10px 0">
+    <summary style="cursor:pointer">Comparar 1X2 · ${continental ? "Forma europea y doméstica" : cupTiers ? "Copa inglesa a 90 minutos" : "Fuerza relativa experimental"}</summary>
+    <div class="table-wrap"><table class="mae-table">
+      <thead><tr><th>Resultado</th><th class="num">Base</th><th class="num">${cupTiers ? "Copa" : "Recalibrado"}</th><th class="num">Cambio (pp)</th></tr></thead>
+      <tbody>${[["home", homeName], ["draw", "Empate"], ["away", awayName]].map(([side, name]) => {
+        const delta = 100 * (alternative[side] - winner[side]);
+        return `<tr><th scope="row">${esc(name)}</th><td class="num">${pct(winner[side], 1)}</td><td class="num">${pct(alternative[side], 1)}</td><td class="num">${delta >= 0.05 ? "+" : ""}${fmt(delta, 1)}</td></tr>`;
+      }).join("")}</tbody></table></div>
+    <div class="inline-note">${continental ? "El cálculo separa los partidos europeos de los demás antecedentes. La comparación es a 90 minutos y la ventaja de acierto aún es incierta." : cupTiers ? `Divisiones según partidos previos · ${esc(homeName)} (${esc(cupTiers[0])}) y ${esc(awayName)} (${esc(cupTiers[1])}). El cálculo incluye forma y localía. Excluye prórroga y penaltis.` : "El ajuste combina clasificación, diferencia de goles, forma y remates. La mejora de acierto sigue sin confirmarse."} El cuaderno compara ambas previas cuando se verifica el resultado a 90 minutos.</div>
+  </details>` : "";
+  const scenarios = summary.national_scenarios;
+  const international = scenarios ? `<details class="chart-card" style="margin:10px 0">
+    <summary style="cursor:pointer">Comparar 1X2 · Selecciones según la sede</summary>
+    <div class="table-wrap"><table class="mae-table">
+      <thead><tr><th>Resultado</th><th class="num">Base</th><th class="num">Con localía</th><th class="num">Campo neutral</th></tr></thead>
+      <tbody>${[["home", homeName], ["draw", "Empate"], ["away", awayName]].map(([side, name]) =>
+        `<tr><th scope="row">${esc(name)}</th><td class="num">${pct(winner[side], 1)}</td><td class="num">${pct(scenarios.home[side], 1)}</td><td class="num">${pct(scenarios.neutral[side], 1)}</td></tr>`
+      ).join("")}</tbody></table></div>
+    <div class="inline-note">Modelo experimental con resultados oficiales hasta el ${esc(scenarios.through)}. Elige la columna según la sede. Algunos marcadores históricos incluyen prórroga. El cuaderno conserva el pronóstico base.</div>
+  </details>` : "";
+  return `${sparseNotice}${kpis}${comparison}${international}${renderVolumeComparison(summary.experimental_volume,mean,homeName,awayName)}
+    ${renderKeeperComparison(summary.experimental_saves,homeName,awayName)}
     <div class="chart-grid">
       <div class="chart-card">
         <div class="chart-head"><h4>Esperado por equipo</h4><div class="chart-legend"><span><span class="legend-dot" style="background:var(--home)"></span>${esc(shortName(homeName, 14))}</span><span><span class="legend-dot" style="background:var(--away)"></span>${esc(shortName(awayName, 14))}</span></div></div>
@@ -2051,7 +2118,8 @@ function renderSimulationResults(summary) {
       </div>
       <div class="chart-card">
         <div class="chart-head"><h4>Probabilidad 1X2</h4></div>
-        ${renderDonut(donutSegments, pct(topProbability), `gana ${shortName(topLabel, 16)}`)}
+        ${renderDonut(donutSegments, pct(topProbability, 1), shortName(topLabel, 16))}
+        <div class="inline-note">${gap < 0.05 ? "Las dos primeras opciones están igualadas al redondear." : `Diferencia entre ${esc(first.label)} y ${esc(second.label)} · ${fmt(gap, 1)} puntos porcentuales`}</div>
         <div class="section-title" style="margin-top:4px">${icon("target")}Marcadores más probables</div>
         ${renderBarList((summary.scorelines || []).slice(0, 6).map((item) => ({ label: item.score, value: Number(item.probability || 0) })), "percentage")}
       </div>
@@ -2075,6 +2143,14 @@ function renderSimulationResults(summary) {
       <div class="chart-card">
         <div class="chart-head"><h4>Matriz de marcadores</h4><span class="chart-legend">Local / visitante</span></div>
         ${renderHeatmap(summary.score_matrix, homeName, awayName)}
+        ${margins ? `<div class="section-title">Margen de victoria</div>
+          <div class="table-wrap"><table class="mae-table">
+            <thead><tr><th>Equipo</th><th class="num">Por 1 gol</th><th class="num">Por 2 o más</th></tr></thead>
+            <tbody>${[["home", homeName], ["away", awayName]].map(([side, name]) =>
+              `<tr><th scope="row">${esc(name)}</th><td class="num">${pct(margins[side].one, 1)}</td><td class="num">${pct(margins[side].two_plus, 1)}</td></tr>`
+            ).join("")}</tbody>
+          </table></div>
+          <div class="inline-note">Cada fila suma la probabilidad de victoria del equipo. El empate se muestra en 1X2.</div>` : ""}
       </div>
       <div class="chart-card">
         <div class="chart-head"><h4>Validación</h4><span class="chart-legend">${actual ? esc(actual.status === "live" ? "En vivo" : "Finalizado") : "Sin resultado"}</span></div>
@@ -2895,6 +2971,17 @@ async function loadJournal(force = false) {
   }
 }
 
+function renderPairedForecasts(pair) {
+  if (!pair?.base?.total || pair.base.total !== pair.preview?.total) return "";
+  return `<h3>Base y experimental · ${fmtInt(pair.base.total)} partidos comunes</h3>
+    <p>Última simulación anterior al inicio con ambas previsiones y marcador verificado a 90 minutos. Un Brier y una pérdida menores indican mejores probabilidades.</p>
+    <div class="table-wrap"><table class="mae-table">
+    <thead><tr><th>Modelo</th><th class="num">Aciertos</th><th class="num">Acierto 1X2</th><th class="num">Brier</th><th class="num">Pérdida logarítmica</th></tr></thead>
+    <tbody>${[["Base",pair.base],["Experimental",pair.preview]].map(([name,r]) =>
+      `<tr><th scope="row">${name}</th><td class="num">${fmtInt(r.correct)}</td><td class="num">${pct(r.accuracy,1)}</td><td class="num">${fmt(r.brier,4)}</td><td class="num">${fmt(r.log_loss,4)}</td></tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
 function renderJournalMetrics(history) {
   const pre = history.prematch || {};
   const resolved = pre.total || 0;
@@ -2911,7 +2998,7 @@ function renderJournalMetrics(history) {
   const details = $("#journalDetails");
   const content = $("#journalBreakdown");
   if (!details || !content) return;
-  details.hidden = !history.total && !resolved;
+  details.hidden = !history.total && !resolved && !history.paired;
   const groups = (pre.by_tournament || []).map((group) =>
     `<tr><th scope="row">${esc(group.tournament)}</th><td class="num">${fmtInt(group.total)}</td><td class="num">${pct(group.accuracy, 1)}</td></tr>`
   ).join("");
@@ -2925,6 +3012,7 @@ function renderJournalMetrics(history) {
         <td class="num">${pct(bin.observed, 1)}</td></tr>`).join("");
     }).join("");
   content.innerHTML = `
+    ${renderPairedForecasts(history.paired)}
     <p>El acierto 1X2 cuenta si se cumplió la opción más probable. Brier evalúa las tres probabilidades y la pérdida logarítmica penaliza especialmente los errores de alta confianza.</p>
     ${groups ? `<div class="table-wrap"><table class="mae-table">
       <thead><tr><th scope="col">Competición</th><th class="num" scope="col">Partidos previos evaluados</th><th class="num" scope="col">Acierto 1X2</th></tr></thead>
@@ -3337,7 +3425,7 @@ function openHelp() {
       <div class="info-list">
         ${infoRow("Favoritos", "Pasa el ratón por un partido y pulsa la estrella. El filtro ★ Favoritos y las alertas usan esa lista.")}
         ${infoRow("Análisis", "La ventana de forma se puede cambiar entre 5, 10, 15 partidos o toda la temporada.")}
-        ${infoRow("Simulación", "10.000 escenarios es un buen equilibrio. Usa la misma semilla para comparar escenarios.")}
+        ${infoRow("Simulación", "La semilla permite reproducir los histogramas. Las probabilidades y los rangos se calculan directamente a partir del modelo.")}
         ${infoRow("Previa", "El HTML se abre en el navegador y se puede imprimir como PDF con Ctrl+P.")}
       </div>
     </div>

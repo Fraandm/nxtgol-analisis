@@ -4811,6 +4811,9 @@ class SofaScoreApp:
             "away": away_name,
         }[top_side]
         top_probability = float(winner.get(top_side) or 0.0)
+        runner_up = max(float(winner.get(s) or 0.0) for s in ("home", "draw", "away") if s != top_side)
+        if top_probability - runner_up < 0.0005:
+            top_label = "Sin favorito"
 
         corners_pct = totals_percentiles.get("corners") or {}
         self.kpi_strip.set_cards(
@@ -4827,7 +4830,7 @@ class SofaScoreApp:
                 {
                     "title": "RESULTADO",
                     "value": f"{top_probability * 100:.0f}%",
-                    "subtitle": f"gana {_short_text(top_label, 18)}",
+                    "subtitle": _short_text(top_label, 18),
                     "color": self.palette["home"],
                 },
                 {
@@ -4916,7 +4919,7 @@ class SofaScoreApp:
                 },
             ],
             center_value=f"{top_probability * 100:.0f}%",
-            center_label=f"gana {top_label}",
+            center_label=top_label,
         )
 
         scorelines = summary.get("scorelines") or []

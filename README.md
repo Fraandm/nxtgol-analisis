@@ -81,7 +81,7 @@ El resultado queda en `dist-installer\SofaScore-Setup-<versión>.exe`, junto con
 - **Contexto de fuerza**: valor de mercado de la alineación, clasificación de la competición y H2H para corregir favoritos artificiales.
 - **Red neuronal de apoyo**: MLP entrenada con partidos históricos de clubes y selecciones para ajustar los goles y las tarjetas; se combina con Monte Carlo cuando mejora la validación.
 - **Alineaciones y árbitro**: etiqueta si la alineación es probable o confirmada, usa los titulares confirmados en la simulación y ajusta tarjetas/faltas con el historial del árbitro.
-- **Simulación Monte Carlo con NumPy**: miles de escenarios para estimar distribuciones, percentiles, probabilidades 1X2, ambos marcan, over/under y matriz de marcadores. En partidos en vivo muestra el marcador esperado hasta el minuto actual y la proyección final.
+- **Simulación Monte Carlo con NumPy**: miles de escenarios para construir histogramas. El motor obtiene directamente las probabilidades y los percentiles de cada distribución. Las probabilidades 1X2 y de goles se calculan directamente desde la distribución conjunta de marcadores. En partidos en vivo muestra el marcador esperado hasta el minuto actual y la proyección final.
 - **Interfaz web local HTML5/CSS/JS** para elegir el partido, la ventana de partidos y exportar el análisis, con **siete temas visuales**, búsqueda instantánea, filtros, atajos de teclado, gráficos propios y diseño adaptable. Incluye **modo clásico de Tkinter** como respaldo.
 - **Accesibilidad y teclado**: etiquetas ARIA, foco visible, navegación por pestañas con flechas, modales con foco atrapado, estados de carga anunciados y objetivos táctiles mejorados.
 - **Ejecutable para Windows** que se abre con doble clic desde el Explorador.
@@ -673,8 +673,14 @@ El dataset bruto queda en `training/data/dataset.jsonl`, `training/data/dataset_
 - Los goles se generan en cadena: **remates → remates al arco → goles**, usando distribuciones beta-binomiales. Así se cumple siempre `goles <= remates al arco <= remates`.
 - Remates, córners, tarjetas y faltas usan una **binomial negativa** para permitir sobredispersión.
 - Factores latentes compartidos introducen correlación entre métricas del mismo partido (un partido abierto genera más remates y córners; uno intenso, más faltas y tarjetas).
-- Las **paradas** se derivan de los remates al arco del rival que no terminaron en gol.
+- En los minutos por jugar, el motor estima las **paradas** mediante los remates al arco rivales sin gol. En directo conserva las paradas observadas, incluido el cero, si están disponibles.
 - La semilla hace que el resultado sea reproducible.
+
+### Estabilidad de las probabilidades y los percentiles
+
+El motor integra el ritmo común del partido y el de cada equipo con las probabilidades de acertar al arco y convertir. Cuando se usa el modelo básico de Poisson, calcula la distribución de goles de cada equipo por recurrencia. En directo se suman los goles actuales antes de calcular el ganador. La agrupación 6+ solo se aplica al dibujar la matriz.
+
+Las medias, los percentiles y las probabilidades de más/menos de remates, remates al arco, faltas, tarjetas, córners y paradas se calculan integrando la distribución de cada equipo antes de combinar ambos lados según el ritmo común. Los histogramas muestran las muestras reales de Monte Carlo. [Comprobación de estabilidad](training/count_precision_20261217.md). Para contrastar la estabilidad con varios valores de semilla, ejecuta `python -m training.check_goal_stability`. El comando lee el último análisis guardado de cada partido, omite el estado en directo y compara ambos cálculos con una integración de mayor resolución. El error se expresa en puntos porcentuales y mide la precisión numérica del cálculo. Para evaluar el acierto deportivo se necesitan pronósticos previos y resultados posteriores.
 
 ### Cómo leer el resultado
 
@@ -682,11 +688,12 @@ El dataset bruto queda en `training/data/dataset.jsonl`, `training/data/dataset_
 - **P10 / P90**: rango central del 80 % de los escenarios. Es más honesto que una media sola.
 - **P99**: percentil 99, útil para ver hasta dónde llega la cola sin que un valor extremo distorsione la lectura.
 - **Over/Under**: probabilidad de superar una línea (por ejemplo, más de 9,5 córners).
-- **1X2, ambos marcan y porterías a cero**: probabilidades agregadas de todos los escenarios.
+- **1X2, ambos marcan, porterías a cero y líneas de goles** se calculan con la misma distribución de marcadores. Con los mismos datos se mantienen al cambiar la semilla o el número de simulaciones.
+- **Margen de victoria** desglosa la probabilidad de que cada equipo gane por un gol o por dos o más. Los porcentajes se refieren a todos los desenlaces posibles, incluido el empate.
 - **Paradas por arquero**: en Mercados, las paradas se muestran por separado para el portero local y el visitante, cada uno con sus propias líneas over/under.
 - **Matriz de marcadores**: porcentaje de veces que aparece cada resultado, con el eje vertical invertido (0 abajo, 6+ arriba) y al menos un decimal de precisión.
 
-Los histogramas usan un rango dinámico basado en el percentil 99,5 de cada métrica. La última barra (por ejemplo, `33+` en córners) agrupa la cola restante y se muestra con su porcentaje, para que no parezca un pico artificial. La media se calcula siempre con todas las simulaciones, no a partir de las barras.
+Los histogramas usan un rango dinámico basado en el percentil 99,5 de cada métrica. La última barra (por ejemplo, `33+` en córners) agrupa la cola restante y se muestra con su porcentaje, para que no parezca un pico artificial. La media se calcula directamente con los parámetros del modelo.
 
 La simulación no modela lesiones, sanciones, cambios de entrenador ni xG futuro. El contexto se limita a alineación, valor de plantilla, clasificación y H2H; las alineaciones probables pueden cambiar y las tendencias del árbitro son una muestra histórica, no una garantía. Tampoco sustituye una validación contra partidos ya jugados. Si el modelo no supera a una referencia simple (media de la liga o media de los últimos partidos), sus probabilidades no aportan valor.
 
