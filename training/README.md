@@ -285,3 +285,7 @@ por ejemplo `2324_E1.csv`, `2425_E1.csv` y `2526_E1.csv`.
 `python -m training.train_basic_rates` imprime los coeficientes de
 `sofascore/basic_rates.py` sin reemplazarlos. Ejecutar
 `python -m training.validate_basic_rates` para regenerar el informe.
+
+## Fuerza relativa y recalibración de empates
+
+El [informe del 16/12/2026](strength_validation_20261216.md) separa el ajuste 1X2 de la vista previa y la valoración de rivales con varias temporadas. Incluye los comandos de reproducción y las limitaciones. Las dos reservas están consumidas.

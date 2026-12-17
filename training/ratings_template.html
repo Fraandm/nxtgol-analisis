@@ -1,0 +1,55 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SofaScore · Fuerza relativa</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101c25;color:#eef7fa;font:16px/1.55 system-ui}main{width:min(960px,94%);margin:34px auto}header,section{padding:clamp(16px,3vw,32px)}section{background:#192c39;border:1px solid #324955;border-radius:18px;margin-bottom:18px}h1,h2,p{margin:0 0 12px}h1{font-size:clamp(28px,5vw,46px);line-height:1.15}h2{font-size:21px}p,small,label{color:#b6cbd6}strong,b{color:#70e9ca}.tag{font-size:12px;font-weight:700;letter-spacing:2px;color:#70e9ca}.fields,.results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}select,button{width:100%;margin:4px 0 10px;background:#0e202b;color:#fff;border:1px solid #517084;padding:12px;border-radius:10px;font:inherit}button{cursor:pointer;width:auto;padding:7px 14px;color:#70e9ca}.bar{display:flex;height:14px;border-radius:9px;overflow:hidden;margin:12px 0}i{background:#70e9ca}i:nth-child(2){background:#b4c4d0}i:last-child{background:#8cb7ff}.results div{min-width:0;overflow-wrap:anywhere}.results b{display:block;font-size:clamp(20px,4vw,32px)}.results div:nth-child(2) b{color:#b4c4d0}.results div:last-child b{color:#8cb7ff}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:9px 5px;border-bottom:1px solid #304655;text-align:right}th:first-child,td:first-child{text-align:left}tr.active{background:#213e48}a{color:#8cb7ff}.scroll{overflow:auto}@media(max-width:660px){.fields{grid-template-columns:1fr;gap:0}table{font-size:13px}main{margin-top:12px}}
+</style>
+<main>
+<header><p class="tag">SOFASCORE · LABORATORIO 1X2</p><h1>Fuerza relativa</h1>
+<p>Compara equipos de la misma liga con resultados anteriores al 17 de diciembre de 2026. Esta vista funciona sin conexión.</p></header>
+<section><div class="fields">
+<label>Competición<select id="league"></select></label>
+<label>Local<select id="home"></select></label>
+<label>Visitante<select id="away"></select></label></div>
+<button id="swap">⇄ Invertir localía</button>
+<div aria-live="polite"><div id="results" class="results"></div><div class="bar" id="bar"></div>
+<p id="context"></p><small id="cut"></small></div></section>
+<section><h2>Prueba independiente · 2026</h2>
+<p>El modelo acertó <strong>656 de 1.361 partidos (48,20 %)</strong> con al menos cinco antecedentes por equipo. La versión 2.1.2 acertó el 30,12 % con el historial limitado a marcadores.</p>
+<div class="scroll"><table><thead><tr><th>Liga</th><th>Partidos</th><th>2.1.2</th><th>Fuerza relativa</th></tr></thead><tbody id="report"></tbody></table></div>
+<p style="margin-top:18px">Con el umbral de confianza del 60 % fijado antes de la prueba, acertó 112 de 175 (64 %). Con una probabilidad de al menos el 70 %, acertó 21 de 30. Estos grupos son pequeños y están incluidos en el total.</p>
+<small>El cálculo considera rivales, localía y diferencia de goles. Los cruces son hipotéticos, sin programación de partidos, alineaciones ni estado en directo. Solo se muestran equipos con suficiente historial en la última temporada disponible. Datos de <a href="https://football-data.co.uk/data.php">Football-Data</a>.</small></section>
+</main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), league=el("league"),home=el("home"),away=el("away");
+const pct=n=>n.toLocaleString("es-ES",{style:"percent",minimumFractionDigits:1,maximumFractionDigits:1});
+for(const [code,d] of Object.entries(data)){
+ league.add(new Option(d.name,code));
+ const tr=el("report").insertRow();tr.id=code;
+ for(const txt of [d.name,d.n,pct(d.old/d.n),pct(d.new/d.n)])tr.insertCell().textContent=txt;
+}
+function show(){
+ const d=data[league.value],h=home.selectedIndex,a=away.selectedIndex;
+ const p=d.p[h][a],names=[d.teams[h],"Empate",d.teams[a]];
+ el("results").replaceChildren();el("bar").replaceChildren();
+ for(let j=0;j<3;j++){
+  const cell=document.createElement("div"),b=document.createElement("b"),bar=document.createElement("i");
+  cell.textContent=names[j];b.textContent=pct(p[j]);cell.append(b);el("results").append(cell);
+  bar.style.width=p[j]*100+"%";el("bar").append(bar);
+ }
+ const best=Math.max(...p);
+ el("context").textContent=best>=.60?"El favorito supera o iguala el umbral del 60 %.":"Sin selección al exigir un 60 % de confianza.";
+ el("cut").textContent="Último resultado disponible · "+d.day+" · Temporada "+d.season;
+ for(const c of Object.keys(data))el(c).classList.toggle("active",c===league.value);
+}
+function reset(){
+ for(const field of [home,away]){
+  field.replaceChildren();data[league.value].teams.forEach((t,i)=>field.add(new Option(t,i)));
+ }
+ away.selectedIndex=1;show();
+}
+league.onchange=reset;
+for(const [s,t] of [[home,away],[away,home]])s.onchange=()=>{if(t.value===s.value)t.selectedIndex=(s.selectedIndex+1)%t.length;show()};
+el("swap").onclick=()=>{const h=home.selectedIndex;home.selectedIndex=away.selectedIndex;away.selectedIndex=h;show()};
+reset();
+</script></html>

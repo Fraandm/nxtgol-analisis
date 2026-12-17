@@ -1,0 +1,34 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pronósticos de clubes · SofaScore</title>
+<style>
+*{box-sizing:border-box}body{max-width:1100px;margin:auto;background:#0d1825;color:#eff6fb;font:16px/1.5 system-ui;padding:3vw}h1{font-size:clamp(25px,4vw,42px);margin:.2em 0;letter-spacing:-.04em}
+small,p{color:#b0c1d1}header{margin-bottom:24px}strong{color:#64dfc3}select,input{padding:10px;border-radius:7px;font:inherit;accent-color:#64dfc3;color:inherit;background:#192d40;border:1px solid #445668}nav{display:flex;flex-wrap:wrap;gap:15px;align-items:center}details{background:#142638;border:1px solid #263c51;border-radius:12px;margin:9px 0;padding:16px}summary{cursor:pointer;display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:16px;align-items:center}summary:hover b{color:#64dfc3}summary span:last-child{text-align:right}table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;font-size:14px;margin:20px 0}th,td{text-align:right;padding:8px;border-bottom:1px solid #35495d}td:first-child,th:first-child{text-align:left}th{color:#adc3d5}h3{margin:22px 0 0}mark{background:#493922;color:#ffcf82;padding:3px 6px;font-size:12px;border-radius:6px}.scroll{overflow:auto}.mono{font-variant-numeric:tabular-nums} @media(max-width:690px){summary{grid-template-columns:1fr;gap:5px}summary span:last-child{text-align:left}details{padding:10px}td,th{padding:6px}input[type=search]{width:100%}}
+</style>
+<header><strong>SOFASCORE &nbsp; / &nbsp; PRUEBA PROSPECTIVA</strong><h1>39 partidos · 18–21 dic 2026</h1>
+<p>Pronósticos registrados el 17 de diciembre. Horas de Lima. Abre un partido para comparar los cuatro modelos y las estadísticas previstas.</p>
+<nav><select id="league" aria-label="Competición"><option value="">Todas las ligas</option><option value="E0">Premier League</option><option value="SP1">LaLiga</option><option value="D1">Bundesliga</option><option value="I1">Serie A</option></select><input id="search" type="search" placeholder="Buscar equipo" aria-label="Buscar equipo"><label><input id="different" type="checkbox"> Solo desacuerdos</label></nav></header>
+<p id="counter" aria-live="polite"></p><main></main>
+<p>La fila resumida muestra el favorito de la versión 2.1.2 y su probabilidad. «Desacuerdo» indica que al menos un modelo elige otro resultado. Las valoraciones históricas usan solo información de encuentros previos. Los datos de equipos no incluyen alineaciones del día ni información en directo.</p>
+<script>
+const {rows,scores}=__DATA__;
+const $=q=>document.querySelector(q),modes={v212:'2.1.2',strength:'Fuerza relativa',scores:'Resultados históricos',history:'Resultados y cuotas históricas'};
+const best=a=>a.indexOf(Math.max(...a)),pct=x=> (100*x).toFixed(1).replace('.',',')+' %',num=x=>x.toFixed(1).replace('.',',');
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const names={E0:'Premier League',D1:'Bundesliga',I1:'Serie A',SP1:'LaLiga'};
+const labels={shots:'Remates',shots_on_target:'Al arco',corners:'Córners',cards:'Tarjetas en estudio',fouls:'Faltas'};
+const different=r=>new Set(Object.keys(modes).map(m=>best(r[m]))).size>1;
+const dateFmt=new Intl.DateTimeFormat('es-PE',{timeZone:'America/Lima',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function show(){
+ const q=$('#search').value.trim().toLowerCase(),code=$('#league').value;
+ const list=rows.filter(r=>(!code||code===r.code)&&(!$('#different').checked||different(r))&&(r.home+' '+r.away).toLowerCase().includes(q));
+ $('#counter').textContent=list.length+' partidos visibles · '+Object.keys(scores).length+' de 39 con resultado';
+ $('main').innerHTML=list.map(r=>{
+ const opts=[r.home,'Empate',r.away];
+ const favorite=best(r.v212);
+ const compare=Object.entries(modes).map(([m,n])=>'<tr><td>'+n+'</td>'+r[m].map((v,i)=>'<td>'+(best(r[m])===i?'<strong>'+pct(v)+'</strong>':pct(v))+'</td>').join('')+'</tr>').join('');
+ const stats=Object.entries(r.counts).map(([k,v])=>'<tr><td>'+labels[k]+'</td><td>'+num(v.v212)+'</td><td>'+num(v.experimental)+'</td><td>'+v.lines.map((t,i)=>'+'+num(t)+' · '+pct(v.new_over[i])).join(' &nbsp; / &nbsp; ')+'</td></tr>').join('');
+ return '<details><summary><span>'+names[r.code]+'<br><small>'+dateFmt.format(new Date(r.kickoff))+'</small></span><span><b>'+esc(r.home)+' — '+esc(r.away)+'</b> '+(different(r)?'<mark>Desacuerdo</mark>':'')+'</span><span class="mono">'+(scores[r.id]?scores[r.id].join(' – ')+' · ':'')+esc(opts[favorite])+' <strong>'+pct(r.v212[favorite])+'</strong> ▾</span></summary><div class="scroll"><table><tr><th>Modelo</th><th>Local</th><th>Empate</th><th>Visitante</th></tr>'+compare+'</table><table><tr><th>Total</th><th>2.1.2</th><th>Experimental</th><th>Probabilidad experimental de superar la línea</th></tr>'+stats+'</table></div><small>Última fecha de liga utilizada · '+esc(r.through)+'</small></details>';
+ }).join('');
+}
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',show));show();
+</script></html>
