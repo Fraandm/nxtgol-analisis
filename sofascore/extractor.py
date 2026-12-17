@@ -580,6 +580,11 @@ class SofaScoreExtractor:
         detail: Dict[str, Any] = {
             "match": normalize.normalize_event(event_raw),
         }
+        if detail["match"].get("status_type") == "finished":
+            scores = [event_raw.get(k) for k in ("homeScore", "awayScore")]
+            goals = [v.get("normaltime") if isinstance(v, dict) else None for v in scores]
+            if all(type(v) is int and v >= 0 for v in goals):
+                detail["match"]["regulation_score"] = goals
         raw: Dict[str, Any] = {}
         if include_raw:
             raw["event"] = event_raw

@@ -68,3 +68,42 @@ class AccuracyTests(unittest.TestCase):
         summary["probabilities"]["winner"] = dict(home=1.1, draw=-0.1, away=0)
         self.store.save_prediction(summary, analysis_payload())
         self.assertEqual(self.store.accuracy()["total"], 0)
+
+    def save_pair(self, now=100):
+        data = analysis_payload()
+        data["match"] = dict(match_payload(status="notstarted", home_score=None, away_score=None), start_timestamp=200)
+        data["actual"] = {}
+        s = summary_payload()
+        s["experimental_1x2"] = dict(winner=dict(home=.1, draw=.7, away=.2))
+        with patch("sofascore.storage.time.time", return_value=now):
+            self.store.save_prediction(s, data)
+
+    def test_pair_regulation_and_replay(self):
+        self.save_pair()
+        self.assertNotIn("paired", self.store.accuracy())
+        self.store.update_match_result(dict(match_payload(), status_code=110))
+        self.assertNotIn("paired", self.store.accuracy())
+        self.store.update_match_result(dict(match_payload(), status_code=110, regulation_score=[1,1]))
+        self.store.save_prediction(summary_payload(), analysis_payload())
+        pair=self.store.accuracy()["paired"]
+        self.assertEqual(pair["base"]["correct"],0)
+        self.assertEqual(pair["preview"]["correct"],1)
+        self.assertAlmostEqual(pair["preview"]["brier"],.14)
+        self.assertEqual(pair["preview"]["total"],1)
+        self.store.clear()
+        self.assertNotIn("paired",self.store.accuracy())
+
+    def test_last_snapshot_is_paired_or_neither(self):
+        self.save_pair()
+        self.save_before(150)
+        self.store.update_match_result(dict(match_payload(),status_code=100))
+        self.assertNotIn("paired",self.store.accuracy())
+        self.save_pair(180)
+        self.save_before(160)
+        self.store.update_match_result(dict(match_payload(),status_code=100))
+        self.assertEqual(self.store.accuracy()["paired"]["base"]["correct"],1)
+
+    def test_no_late_pair(self):
+        self.save_pair(200)
+        self.store.update_match_result(dict(match_payload(),status_code=100))
+        self.assertNotIn("paired",self.store.accuracy())

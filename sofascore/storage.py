@@ -138,6 +138,13 @@ class HistoryStore:
                     expected_goals REAL, tournament TEXT,
                     checked_at REAL NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS prematch_alternatives (
+                    match_id INTEGER PRIMARY KEY,
+                    created_at REAL NOT NULL,
+                    variant TEXT NOT NULL,
+                    prob_home REAL NOT NULL, prob_draw REAL NOT NULL, prob_away REAL NOT NULL,
+                    regulation_home INTEGER, regulation_away INTEGER
+                );
                 CREATE TABLE IF NOT EXISTS analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     match_id INTEGER,
@@ -278,6 +285,7 @@ class HistoryStore:
                     int(match_id),
                 ),
             )
+            self._resolve_alternative(connection, match)
             actual_score = self._match_score(match)
             if actual_score not in (None, "—"):
                 connection.execute(
@@ -470,12 +478,51 @@ class HistoryStore:
                     """,
                     (int(match_id), now, kickoff, *values[11:14], values[18], values[8]),
                 )
+                # Una nueva previa sin alternativa también invalida el par anterior.
+                connection.execute(
+                    "DELETE FROM prematch_alternatives WHERE match_id=? AND created_at<=?",
+                    (int(match_id), now),
+                )
+                alternative = summary.get("experimental_1x2") or {}
+                probs = alternative.get("winner") or {}
+                trio = [probs.get(k) for k in ("home", "draw", "away")]
+                if (all(type(v) in (float, int) for v in trio) and self._valid_probs(trio)):
+                    variant = "cup" if alternative.get("cup_tiers") else "strength"
+                    if alternative.get("continental"):
+                        variant = "continental"
+                    connection.execute(
+                        """INSERT OR IGNORE INTO prematch_alternatives
+                           (match_id, created_at, variant, prob_home, prob_draw, prob_away)
+                           SELECT match_id, created_at, ?, ?, ?, ? FROM prematch_predictions
+                           WHERE match_id=? AND created_at=?""",
+                        (variant, *trio, int(match_id), now),
+                    )
+            if match.get("id") == match_id:
+                self._resolve_alternative(connection, match)
             row = connection.execute(
                 "SELECT id FROM predictions WHERE match_id=? AND iterations=? "
                 "AND seed=? AND model_version=?",
                 (int(match_id), values[3], values[4], model_version),
             ).fetchone()
         return int(row["id"]) if row else None
+
+    @staticmethod
+    def _resolve_alternative(connection, match):
+        if match.get("status_type") != "finished" or match.get("id") is None:
+            return
+        goals = match.get("regulation_score")
+        if goals is None and match.get("status_code") == 100:
+            goals = [match.get("home_score"), match.get("away_score")]
+        if (not isinstance(goals, (tuple, list)) or len(goals) != 2
+                or not all(type(g) is int and g >= 0 for g in goals)):
+            return
+        kickoff = match.get("start_timestamp")
+        if not isinstance(kickoff, (int, float)):
+            return
+        connection.execute(
+            """UPDATE prematch_alternatives SET regulation_home=?, regulation_away=?
+               WHERE match_id=? AND created_at < ?""", (*goals, int(match["id"]), kickoff)
+        )
 
     def latest_predictions(
         self, match_ids: Optional[Sequence[int]] = None
@@ -580,6 +627,14 @@ class HistoryStore:
                 """
             ).fetchall()
             snapshots = connection.execute("SELECT * FROM prematch_predictions").fetchall()
+            pairs = connection.execute(
+                """SELECT p.*, a.variant, a.prob_home AS alt_home, a.prob_draw AS alt_draw,
+                          a.prob_away AS alt_away, a.regulation_home AS actual_home,
+                          a.regulation_away AS actual_away
+                   FROM prematch_predictions p JOIN prematch_alternatives a
+                   ON p.match_id=a.match_id AND p.created_at=a.created_at
+                   WHERE a.regulation_home IS NOT NULL AND a.regulation_away IS NOT NULL"""
+            ).fetchall()
         results = {}
         for row in rows:
             results.setdefault(row["match_id"], row)
@@ -589,6 +644,17 @@ class HistoryStore:
         ]
         metrics = self._accuracy_rows(rows)
         metrics["prematch"] = self._accuracy_rows(previous)
+        if pairs:
+            baseline = [dict(r, actual_score=self._match_score({
+                "home_score": r["actual_home"], "away_score": r["actual_away"]
+            })) for r in pairs]
+            alternative = [dict(r, prob_home=r["alt_home"], prob_draw=r["alt_draw"],
+                                prob_away=r["alt_away"]) for r in baseline]
+            metrics["paired"] = {}
+            for key, subset in (("base", baseline), ("preview", alternative)):
+                result = self._accuracy_rows(subset)
+                metrics["paired"][key] = {k: result[k] for k in
+                    ("total", "correct", "accuracy", "brier", "log_loss")}
         return metrics
 
     @staticmethod
@@ -672,6 +738,7 @@ class HistoryStore:
     def clear(self) -> None:
         with self._write_lock, self._connection() as connection:
             connection.execute("DELETE FROM analyses")
+            connection.execute("DELETE FROM prematch_alternatives")
             connection.execute("DELETE FROM prematch_predictions")
             connection.execute("DELETE FROM predictions")
             connection.execute("DELETE FROM matches")
