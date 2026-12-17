@@ -1,0 +1,242 @@
+[
+  {
+    "route": "external",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0021079999999999988,
+    "mc_mae": 0.0005718333333333322,
+    "mc_sd": 0.004233948418745121,
+    "flips": 7
+  },
+  {
+    "route": "external_live",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0020760000000000778,
+    "mc_mae": 0.000553833333333341,
+    "mc_sd": 0.004071995874998464,
+    "flips": 0
+  },
+  {
+    "route": "external",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0020719999999999628,
+    "mc_mae": 0.000619666666666663,
+    "mc_sd": 0.004383426491516256,
+    "flips": 1
+  },
+  {
+    "route": "external_live",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0013839999999999963,
+    "mc_mae": 0.0005326666666666649,
+    "mc_sd": 0.004140781985662347,
+    "flips": 0
+  },
+  {
+    "route": "external",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0023360000000000047,
+    "mc_mae": 0.0010598333333333213,
+    "mc_sd": 0.004477859762368597,
+    "flips": 1
+  },
+  {
+    "route": "external_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0015799999999999703,
+    "mc_mae": 0.0004991666666666573,
+    "mc_sd": 0.00395356548010685,
+    "flips": 1
+  },
+  {
+    "route": "external",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0025239999999999707,
+    "mc_mae": 0.0011700000000000044,
+    "mc_sd": 0.004809190227573797,
+    "flips": 6
+  },
+  {
+    "route": "external_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0013799999999999368,
+    "mc_mae": 0.00042683333333332795,
+    "mc_sd": 0.00433939952883603,
+    "flips": 3
+  },
+  {
+    "route": "external",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0020840000000000303,
+    "mc_mae": 0.0008901666666666653,
+    "mc_sd": 0.004862799955234031,
+    "flips": 3
+  },
+  {
+    "route": "external_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0011120000000000019,
+    "mc_mae": 0.0004721666666666618,
+    "mc_sd": 0.004053875703237464,
+    "flips": 2
+  },
+  {
+    "route": "external",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0019840000000000413,
+    "mc_mae": 0.000831333333333339,
+    "mc_sd": 0.004396516126450746,
+    "flips": 0
+  },
+  {
+    "route": "external_live",
+    "attack": null,
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0012759999999999994,
+    "mc_mae": 0.0005763333333333294,
+    "mc_sd": 0.0038337223488981997,
+    "flips": 0
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0021559999999999913,
+    "mc_mae": 0.0007931666666666712,
+    "mc_sd": 0.004381218353419347,
+    "flips": 0
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0025479999999999947,
+    "mc_mae": 0.000786500000000003,
+    "mc_sd": 0.00409053738233749,
+    "flips": 4
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0015880000000000338,
+    "mc_mae": 0.0008428333333333349,
+    "mc_sd": 0.004489288665876788,
+    "flips": 2
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0018159999999999843,
+    "mc_mae": 0.0005336666666666641,
+    "mc_sd": 0.003917489842715168,
+    "flips": 5
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0019679999999999698,
+    "mc_mae": 0.0007943333333333263,
+    "mc_sd": 0.00444060409657147,
+    "flips": 3
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0032320000000000126,
+    "mc_mae": 0.0008359999999999873,
+    "mc_sd": 0.0037526789736401674,
+    "flips": 0
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0024719999999999742,
+    "mc_mae": 0.001033333333333342,
+    "mc_sd": 0.00522149606089638,
+    "flips": 9
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0017200000000000548,
+    "mc_mae": 0.0006304999999999994,
+    "mc_sd": 0.004114723173189562,
+    "flips": 0
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0012800000000000589,
+    "mc_mae": 0.0005560000000000102,
+    "mc_sd": 0.005096683666816191,
+    "flips": 18
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0023159999999999847,
+    "mc_mae": 0.0007961666666666676,
+    "mc_sd": 0.0042393517266351086,
+    "flips": 2
+  },
+  {
+    "route": "basic",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.002131999999999995,
+    "mc_mae": 0.001056500000000003,
+    "mc_sd": 0.005005469283426598,
+    "flips": 7
+  },
+  {
+    "route": "basic_live",
+    "attack": "basic_poisson_v1",
+    "max_delta": 0.0,
+    "intervals_equal": true,
+    "max_mc_delta": 0.0019879999999999898,
+    "mc_mae": 0.0007614999999999941,
+    "mc_sd": 0.0038789681793428583,
+    "flips": 0
+  }
+]
