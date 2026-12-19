@@ -1256,10 +1256,14 @@ def _histogram(
     step: int = 1,
 ) -> Dict[str, Any]:
     array = np.asarray(values, dtype=np.int64)
-    clipped = np.clip(array, 0, max_value)
+    from .native_histogram import count
+
     bins = max_value // step + 1
-    indices = np.minimum((clipped // step).astype(np.int64), bins - 1)
-    counts = np.bincount(indices, minlength=bins)[:bins]
+    counts = count(array, bins, step)
+    if counts is None:
+        clipped = np.clip(array, 0, max_value)
+        indices = np.minimum((clipped // step).astype(np.int64), bins - 1)
+        counts = np.bincount(indices, minlength=bins)[:bins]
     labels: List[str] = []
     for index in range(bins):
         low = index * step
@@ -1530,7 +1534,7 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
             "seed": result.seed,
             "elapsed_seconds": round(result.elapsed_seconds, 3),
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "source": "SofaScore · simulación Monte Carlo con NumPy",
+            "source": "NxtGol · simulación Monte Carlo con NumPy",
         },
         "model": result.model,
         "teams": expected_team,

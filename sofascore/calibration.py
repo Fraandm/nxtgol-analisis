@@ -1,9 +1,8 @@
 """Calibración de 1X2 por resultado en cinco intervalos de igual amplitud."""
 
-import numpy as np
-
-
 def calibration(probabilities, outcomes):
+    import numpy as np
+
     p = np.asarray(probabilities, dtype=float)
     if (p.shape != (len(outcomes), 3) or not len(outcomes)
             or not np.allclose(p.sum(axis=1), 1) or np.any(p < 0)):
