@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpStream},
     os::windows::{io::AsRawHandle, process::CommandExt},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -184,6 +184,9 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
     }
     let job = Job::new()?;
     let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .env("SOFASCORE_DESKTOP_READY", &ready)
         .arg("--no-window")
         .spawn()?;

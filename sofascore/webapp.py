@@ -1753,6 +1753,15 @@ def launch_window(
     )
 
 
+def _announce_url(url: str) -> None:
+    """La salida del lanzador gráfico puede faltar, estar cerrada o ser inválida."""
+    if sys.stdout is not None:
+        try:
+            print(url, flush=True)
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sofascore-gui",
@@ -1849,7 +1858,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.no_window or args.browser:
         if args.browser and not args.no_window:
             webbrowser.open(url)
-        print(url, flush=True)
+        # Tauri recibe el puerto por el archivo de arranque, sin consola.
+        if not ready:
+            _announce_url(url)
         try:
             # La petición /api/shutdown termina el hilo del servidor.
             while server.serving_thread.is_alive():
@@ -1867,7 +1878,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if proc is not None:
             proc.wait()
         else:
-            print(url, flush=True)
+            _announce_url(url)
             while True:
                 time.sleep(1)
     except KeyboardInterrupt:

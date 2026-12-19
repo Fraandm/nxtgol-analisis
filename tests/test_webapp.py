@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import io
+import os
 import shutil
 import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sofascore import webapp
 from sofascore.storage import HistoryStore
@@ -111,6 +113,35 @@ def sample_summary(match_id=1):
 
 
 class WebHelperTests(unittest.TestCase):
+    def test_console_url_handles_invalid_or_closed_stream(self):
+        output = io.StringIO()
+        with patch("sys.stdout", output):
+            webapp._announce_url("http://localhost")
+        self.assertEqual(output.getvalue(), "http://localhost\n")
+        output.close()
+        invalid = Mock()
+        invalid.flush.side_effect = OSError(22, "Invalid argument")
+        for stream in (None, output, invalid):
+            with patch("sys.stdout", stream):
+                webapp._announce_url("http://localhost")
+        invalid.flush.assert_called_once()
+
+    def test_desktop_handshake_never_prints_to_stdout(self):
+        server = Mock(server_address=("127.0.0.1", 51123))
+        server.serving_thread.is_alive.return_value = False
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder)/"ready"
+            with patch.dict(os.environ, {"SOFASCORE_DESKTOP_READY":str(marker), "SOFASCORE_DESKTOP_EXE":""}), \
+                 patch.object(webapp, "WebService", return_value=Mock(storage=None)), \
+                 patch.object(webapp, "start_server", return_value=(server,"http://127.0.0.1:51123")), \
+                 patch("sys.stdout") as output:
+                output.flush.side_effect = OSError(22, "Invalid argument")
+                self.assertEqual(webapp.main(["--no-window"]), 0)
+                output.write.assert_not_called()
+                output.flush.assert_not_called()
+            self.assertEqual(marker.read_text(), "51123")
+            server.server_close.assert_called_once()
+
     def test_grouping_and_merging(self):
         top = sample_match(1)
         other = sample_match(2)
