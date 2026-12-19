@@ -145,6 +145,18 @@ class HistoryStore:
                     prob_home REAL NOT NULL, prob_draw REAL NOT NULL, prob_away REAL NOT NULL,
                     regulation_home INTEGER, regulation_away INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS offline_days(key TEXT PRIMARY KEY,stamp REAL,payload TEXT);
+                CREATE TABLE IF NOT EXISTS scouting(match_id INTEGER PRIMARY KEY,payload TEXT);
+                CREATE TABLE IF NOT EXISTS workspace_layout(id INTEGER PRIMARY KEY,payload TEXT);
+                CREATE TABLE IF NOT EXISTS performance_versions (
+                    match_id INTEGER NOT NULL, role TEXT NOT NULL, version TEXT NOT NULL,
+                    created_at REAL NOT NULL, kickoff INTEGER NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY(match_id, role, version)
+                );
+                CREATE TABLE IF NOT EXISTS performance_samples (
+                    match_id INTEGER PRIMARY KEY, created_at REAL NOT NULL,
+                    version TEXT, forecast TEXT, score TEXT, observed TEXT
+                );
                 CREATE TABLE IF NOT EXISTS analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     match_id INTEGER,
@@ -152,6 +164,7 @@ class HistoryStore:
                     window TEXT,
                     payload TEXT
                 );
+                CREATE INDEX IF NOT EXISTS by_analysis ON analyses(match_id,id);
                 """
             )
 
@@ -354,6 +367,7 @@ class HistoryStore:
         if match_id is None:
             return
         with self._write_lock, self._connection() as connection:
+            self._save_observed(connection, analysis)
             connection.execute(
                 """
                 INSERT INTO analyses (match_id, created_at, window, payload)
@@ -460,6 +474,9 @@ class HistoryStore:
                 and not summary.get("live")
                 and actual.get("status") not in ("live", "finished")
                 and actual_home is None and actual_away is None
+                and match.get("id") == match_id and not analysis.get("offline")
+                and match.get("home_score") is None and match.get("away_score") is None
+                and all(type(winner.get(key)) in (int, float) for key in ("home", "draw", "away"))
                 and self._valid_probs(values[11:14])
             ):
                 connection.execute(
@@ -478,6 +495,14 @@ class HistoryStore:
                     """,
                     (int(match_id), now, kickoff, *values[11:14], values[18], values[8]),
                 )
+                connection.execute(
+                    """INSERT OR REPLACE INTO performance_samples
+                       (match_id,created_at,version,forecast)
+                       SELECT match_id,created_at,?,? FROM prematch_predictions
+                       WHERE match_id=? AND created_at=?""",
+                    (model_version, json.dumps(totals), int(match_id), now),
+                )
+                self._record_versions(connection, match_id, now, kickoff, model_version, summary)
                 # Una nueva previa sin alternativa también invalida el par anterior.
                 connection.execute(
                     "DELETE FROM prematch_alternatives WHERE match_id=? AND created_at<=?",
@@ -498,7 +523,7 @@ class HistoryStore:
                         (variant, *trio, int(match_id), now),
                     )
             if match.get("id") == match_id:
-                self._resolve_alternative(connection, match)
+                self._save_observed(connection, analysis)
             row = connection.execute(
                 "SELECT id FROM predictions WHERE match_id=? AND iterations=? "
                 "AND seed=? AND model_version=?",
@@ -520,9 +545,116 @@ class HistoryStore:
         if not isinstance(kickoff, (int, float)):
             return
         connection.execute(
+            """UPDATE performance_samples SET score=?
+               WHERE match_id=? AND created_at < ?""",
+            (f"{goals[0]}-{goals[1]}", int(match["id"]), kickoff),
+        )
+        connection.execute(
             """UPDATE prematch_alternatives SET regulation_home=?, regulation_away=?
                WHERE match_id=? AND created_at < ?""", (*goals, int(match["id"]), kickoff)
         )
+
+    def _save_observed(self, connection, analysis):
+        match = analysis.get("match") or {}
+        self._resolve_alternative(connection, match)
+        actual = analysis.get("actual") or {}
+        if (match.get("status_type") == "finished" and match.get("status_code") == 100
+                and actual.get("status") == "finished" and actual.get("stats_available")
+                and actual.get("totals")):
+            connection.execute(
+                """UPDATE performance_samples SET observed=?
+                   WHERE match_id=? AND score=? AND created_at < ?""",
+                (json.dumps(actual["totals"]), match.get("id"), actual.get("score"),
+                 match.get("start_timestamp")),
+            )
+
+    def _record_versions(self, connection, match_id, now, kickoff, version, summary):
+        """Keep the latest genuine pre-match forecast per engine and fixture."""
+        probabilities = summary.get("probabilities") or {}
+        ensemble = summary.get("ensemble") or {}
+        names = ("home", "draw", "away")
+        base = [probabilities["winner"][k] for k in names]
+        for role, label, source in (("base", version, probabilities),
+                                    ("candidate", ensemble.get("version"), ensemble)):
+            if not label or (role == "candidate" and source.get("models") == 0):
+                continue
+            winner = source.get("winner") or {}
+            trio = [winner.get(k) for k in names]
+            if not all(type(v) in (float, int) for v in trio) or not self._valid_probs(trio):
+                continue
+            payload = dict(p=trio)
+            if role == "base":
+                payload.update(predicted=(summary.get("totals") or {}).get("mean") or {},
+                               markets=probabilities.get("over_under") or {})
+            else:
+                # Retain the exact baseline even if a later run has no candidate.
+                payload.update(base=base, base_version=version)
+            connection.execute(
+                """INSERT INTO performance_versions VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(match_id, role, version) DO UPDATE SET
+                       created_at=excluded.created_at, kickoff=excluded.kickoff,
+                       payload=excluded.payload
+                   WHERE excluded.created_at >= performance_versions.created_at""",
+                (match_id, role, str(label), now, kickoff, json.dumps(payload)),
+            )
+
+    def performance(self):
+        """Una fila por previa. No deducir predicciones de simulaciones posteriores."""
+        with self._connection() as connection:
+            rows = connection.execute("""
+                SELECT p.*, s.version, s.forecast, s.score, s.observed,
+                       a.prob_home AS ah, a.prob_draw AS ad, a.prob_away AS aa,
+                       a.regulation_home AS rh, a.regulation_away AS ra, a.variant,
+                       m.payload AS event
+                FROM prematch_predictions p
+                LEFT JOIN performance_samples s ON s.match_id=p.match_id AND s.created_at=p.created_at
+                LEFT JOIN prematch_alternatives a ON a.match_id=p.match_id AND a.created_at=p.created_at
+                LEFT JOIN matches m ON m.id=p.match_id
+                WHERE p.created_at < p.start_timestamp ORDER BY p.start_timestamp, p.match_id
+            """).fetchall()
+            versions = {}
+            for entry in connection.execute(
+                    "SELECT * FROM performance_versions WHERE created_at < kickoff ORDER BY created_at"):
+                versions.setdefault(entry["match_id"], []).append(dict(
+                    role=entry["role"], version=entry["version"], created=entry["created_at"],
+                    **json.loads(entry["payload"])))
+            simulated = connection.execute("SELECT COUNT(DISTINCT match_id) FROM predictions").fetchone()[0]
+        items = []
+        for r in rows:
+            probs = [r[k] for k in ("prob_home", "prob_draw", "prob_away")]
+            if None in probs or not self._valid_probs(probs):
+                continue
+            match = json.loads(r["event"] or "{}")
+            score = _score_parts(r["score"])
+            if r["rh"] is not None and r["ra"] is not None:
+                score = (r["rh"], r["ra"])
+            if match.get("status_type") == "finished":
+                if r["created_at"] >= (match.get("start_timestamp") or r["start_timestamp"]):
+                    continue
+                normal = match.get("regulation_score")
+                if isinstance(normal, list) and len(normal) == 2 and all(type(x) is int and x >= 0 for x in normal):
+                    score = tuple(normal)
+                elif match.get("status_code") == 100 and self._match_score(match):
+                    score = _score_parts(self._match_score(match))
+            alt = [r["ah"], r["ad"], r["aa"]]
+            totals = json.loads(r["forecast"] or "{}")
+            actual = json.loads(r["observed"] or "{}")
+            if None not in score:
+                actual["goals"] = sum(score)
+                if r["expected_goals"] is not None:
+                    totals["goals"] = r["expected_goals"]
+            items.append(dict(
+                id=r["match_id"], kickoff=r["start_timestamp"], league=r["tournament"] or "Sin competición",
+                version=r["version"] or "Sin versión", p=probs,
+                alt=alt if None not in alt and self._valid_probs(alt) else None,
+                score=list(score) if None not in score else None,
+                predicted=totals, actual=actual,
+                versions=[v for v in versions.get(r["match_id"], ())
+                          if v["created"] < (match.get("start_timestamp") or r["start_timestamp"])],
+                created=r["created_at"],
+                teams=[(match.get(side + "_team") or {}).get("name") for side in ("home", "away")],
+            ))
+        return dict(items=items, simulated=simulated)
 
     def latest_predictions(
         self, match_ids: Optional[Sequence[int]] = None
@@ -738,6 +870,10 @@ class HistoryStore:
     def clear(self) -> None:
         with self._write_lock, self._connection() as connection:
             connection.execute("DELETE FROM analyses")
+            connection.execute("DELETE FROM offline_days")
+            connection.execute("DELETE FROM scouting")
+            connection.execute("DELETE FROM performance_versions")
+            connection.execute("DELETE FROM performance_samples")
             connection.execute("DELETE FROM prematch_alternatives")
             connection.execute("DELETE FROM prematch_predictions")
             connection.execute("DELETE FROM predictions")

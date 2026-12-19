@@ -107,3 +107,26 @@ class AccuracyTests(unittest.TestCase):
         self.save_pair(200)
         self.store.update_match_result(dict(match_payload(),status_code=100))
         self.assertNotIn("paired",self.store.accuracy())
+
+    def test_performance_uses_only_the_latest_early_snapshot(self):
+        self.save_pair()
+        self.assertIsNone(self.store.performance()["items"][0]["score"])
+        self.save_before(160)
+        self.store.update_match_result(dict(match_payload(), status_code=100))
+        self.store.save_prediction(summary_payload(), analysis_payload())
+        sample, = self.store.performance()["items"]
+        self.assertEqual(sample["score"], [2, 1])
+        self.assertIsNone(sample["alt"])
+        self.assertEqual(sample["actual"]["goals"], 3)
+        self.assertEqual(sample["predicted"]["corners"], 10.2)
+        self.store.clear()
+        self.assertEqual(self.store.performance(), {"items": [], "simulated": 0})
+
+    def test_performance_excludes_late_and_uses_regulation(self):
+        self.save_pair(200)
+        self.assertFalse(self.store.performance()["items"])
+        self.save_pair(150)
+        self.store.update_match_result(dict(match_payload(), status_code=120, regulation_score=[1, 1]))
+        sample, = self.store.performance()["items"]
+        self.assertEqual(sample["score"], [1, 1])
+        self.assertEqual(sample["alt"], [.1, .7, .2])
