@@ -225,6 +225,7 @@ def normalize_event(event: Any) -> Optional[Dict[str, Any]]:
         "tournament": normalize_tournament(event),
         "season": normalize_season(event.get("season")),
         "round": round_info.get("round"),
+        "round_name": round_info.get("name") or round_info.get("slug"),
         "home_team": normalize_team(event.get("homeTeam")),
         "away_team": normalize_team(event.get("awayTeam")),
         "home_score": home_score,
