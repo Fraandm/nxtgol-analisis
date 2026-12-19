@@ -19,6 +19,14 @@ Para compilar desde PowerShell, ejecuta `.\build_exe.ps1 -Preview`. Genera `dist
 - En **Rendimiento** solo se puntúan pronósticos previos con resultado reglamentario verificado. Los partidos simulados tras finalizar sirven para explorar, sin contar como aciertos prospectivos. Las comparaciones por versión emplean encuentros comunes. En **Error mensual de los totales** elige una variable para consultar el error absoluto medio, el sesgo y la varianza. Solo se cuentan pares con pronóstico y dato observado. La varianza requiere al menos dos partidos. La prueba archivada de 703 partidos evalúa una alternativa anterior. El nuevo conjunto tiene su propio [informe de 1.670 partidos](sofascore/models/ensemble.validation.json).
 - **Tendencias** usa las observaciones disponibles en el historial local para equipos, ligas y árbitros. Una celda vacía indica que falta una medición.
 
+## Seguimiento prospectivo
+
+Abre **Rendimiento → Mi historial** con los filtros en **Todo**, **Todas** y **Todos**. El panel aparece cuando hay al menos una previa con candidato y base en la misma simulación. En **Cuaderno** puedes actualizar los marcadores pendientes y volver a Rendimiento.
+
+Cada par de versiones se evalúa por separado. Se guarda la base simultánea al candidato, incluso si luego se simula el partido sin cobertura multimodelo. Los pronósticos posteriores al inicio y los partidos sin marcador reglamentario verificado quedan fuera de las métricas.
+
+La diferencia de acierto y el sesgo de empates se expresan en puntos porcentuales. El intervalo del 95 % para la diferencia de acierto se estima con 2.000 remuestreos de días UTC completos, desde 30 partidos verificados en 10 días distintos. Estos mínimos permiten mostrar incertidumbre. Para promover un modelo se aplican los criterios independientes de entrenamiento.
+
 ## Continuidad
 
 La aplicación conserva el identificador de Windows y la carpeta de perfil histórica. La vista experimental aislada usa el subdirectorio SofaScorePreview del directorio local de aplicaciones. El servicio guarda hasta 60 selecciones de jornada y recupera análisis locales si se interrumpe la conexión. Las instantáneas diarias de SQLite se conservan en la subcarpeta backups del perfil durante siete días de uso. Contienen el historial local y deben protegerse como la base original. Borrar el historial activo no elimina las copias anteriores.

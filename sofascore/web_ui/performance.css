@@ -7,3 +7,10 @@
 .perf-box .table-wrap thead th { position:sticky; top:0; background:var(--surface-solid); z-index:1; }
 .perf-monthly-filter { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
 .perf-monthly-filter select { max-width:100%; }
+
+.perf-prospective { margin:18px 0; padding:22px; border:1px solid var(--border); border-radius:16px; background:var(--surface-solid); }
+.perf-prospective h2 { margin:4px 0 8px; }
+.perf-prospective-group { margin:16px 0; padding:16px; border:1px solid var(--border); border-radius:12px; }
+.perf-prospective-group h3 { margin:0; overflow-wrap:anywhere; }
+.perf-prospective .table-wrap { overflow:auto; }
+@media (max-width:600px) { .perf-prospective { padding:14px; } .perf-prospective-group { padding:12px; } }

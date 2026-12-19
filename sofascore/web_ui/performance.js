@@ -146,7 +146,7 @@ const performancePanel = (() => {
         <p>Solo cuentan los partidos con un total previsto y observado. Un sesgo positivo indica sobreestimación. La varianza se muestra a partir de dos partidos.</p>`);
   }
 
-  function comparisons(rows,version) {
+  function comparisons(rows,version,hideSimulation=false) {
     const groups=new Map();
     function add(a,b,row,kind) {
       const names=[versionName(a),versionName(b)];
@@ -160,7 +160,7 @@ const performancePanel = (() => {
     for(const row of rows) {
       const versions=[...(row.versions||[])].sort((a,b)=>versionName(a).localeCompare(versionName(b)));
       for(const [i,v] of versions.entries()) {
-        if(v.role==="candidate") add({role:"base",version:v.base_version,p:v.base},v,row,"Misma simulación");
+        if(v.role==="candidate"&&!hideSimulation) add({role:"base",version:v.base_version,p:v.base},v,row,"Misma simulación");
         for(const other of versions.slice(i+1)) {
           if(v.role===other.role) add(v,other,row,"Mismos partidos");
         }
@@ -196,6 +196,25 @@ const performancePanel = (() => {
       "<p>Acierto según el lado más probable de la línea. Se excluyen los resultados iguales al umbral.</p>");
   }
 
+  function prospective(groups) {
+    if(!Array.isArray(groups)||!groups.length) return "";
+    const number=(v,d=4)=>Number.isFinite(v)?fmt(v,d):"—";
+    const percent=v=>Number.isFinite(v)?pct(v,1):"—";
+    const points=v=>Number.isFinite(v)?fmt(v*100,2)+" pp":"—";
+    return `<section class="perf-prospective"><p class="eyebrow">Seguimiento prospectivo</p>
+      <h2>Base y candidato, partido a partido</h2>
+      <p>Comparación de simulaciones guardadas antes del inicio en tu historial completo. Cada comparación usa la misma simulación. Los partidos sin marcador verificado quedan pendientes.</p>
+      ${groups.map(g=>`<article class="perf-prospective-group"><h3>${esc(g.base_version)} · ${esc(g.version)}</h3>
+        <p><strong>${g.verified}</strong> verificados · <strong>${g.pending}</strong> pendientes · ${g.total} en total</p>
+        ${table(["Medida","Base","Candidato","Diferencia"],[
+          ["Acierto",percent(g.base?.accuracy),percent(g.candidate?.accuracy),points(g.delta?.accuracy)],
+          ["Brier",number(g.base?.brier),number(g.candidate?.brier),number(g.delta?.brier)],
+          ["Pérdida logarítmica",number(g.base?.log_loss),number(g.candidate?.log_loss),number(g.delta?.log_loss)],
+          ["Sesgo de empates",points(g.base?.draw_bias),points(g.candidate?.draw_bias),points(g.delta?.draw_bias)]])}
+        <p>${g.accuracy_delta_ci95?`Intervalo del 95 % para la diferencia de acierto de ${points(g.accuracy_delta_ci95[0])} a ${points(g.accuracy_delta_ci95[1])}, con remuestreo por día UTC.`:`Para estimar el intervalo se requieren 30 partidos verificados y 10 días UTC distintos. Días disponibles: ${g.verified_days}.`}</p></article>`).join("")}
+      <p>La diferencia se calcula restando la base al candidato. «pp» indica puntos porcentuales. Un Brier y una pérdida menores son mejores. Un sesgo positivo indica que se sobreestiman los empates.</p></section>`;
+  }
+
   function personal() {
     const days=Number($("#perfDays").value), league=$("#perfLeague").value, version=$("#perfVersion").value;
     const items=data.items.filter(r=>(!days||r.kickoff>=Date.now()/1000-days*86400)&&
@@ -209,6 +228,8 @@ const performancePanel = (() => {
       ["Brier",rows.length?fmt(m.brier,4):"—","Menor es mejor"],
       ["Sin marcador",pending.length,"Pendientes de verificar"]
     ]);
+    const showProspective=!days&&!league&&!version&&Array.isArray(data.paired)&&data.paired.length>0;
+    if(showProspective) html+=prospective(data.paired);
     if (!rows.length) html+=`<div class="perf-hero"><div><p class="eyebrow">Seguimiento personal</p>
       <h2>${pending.length?"Falta confirmar el marcador":"Sin previas en esta selección"}</h2>
       <p>Tu cuaderno contiene ${data.simulated} partidos simulados en total. Solo evaluamos pronósticos guardados antes del inicio con resultado a los 90 minutos. Actualiza los resultados en el cuaderno.</p>
@@ -223,7 +244,7 @@ const performancePanel = (() => {
         const group=rows.filter(r=>r.league===l);
         return bar(l+" · "+group.length,metrics(group).accuracy);
       }).join(""));
-      html+=diagnostic(rows)+comparisons(rows,version)+marketScores(rows);
+      html+=diagnostic(rows)+comparisons(rows,version,showProspective)+marketScores(rows);
       const paired=rows.filter(r=>r.alt);
       if(paired.length) html+=box("Comparación directa",renderPairedForecasts({base:metrics(paired),preview:metrics(paired.map(r=>evaluate(r,"alt")))}));
       const errors=[];
