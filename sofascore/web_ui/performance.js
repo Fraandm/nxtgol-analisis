@@ -11,7 +11,21 @@ const performancePanel = (() => {
     <tbody>${rows.map(row=>`<tr>${row.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const bar = (name,value,reference) => `<div class="perf-bar"><div>${esc(name)}<b>${pct(value,1)}</b></div>
     <div class="perf-track"><i style="width:${value*100}%"></i>${reference==null?"":`<span title="${pct(reference,1)}" style="left:${reference*100}%"></span>`}</div></div>`;
-  let data, archive, historical=false, request=0;
+  let data, archive, monthGroups, historical=false, request=0, monthlyStat="goals";
+
+  function errorSummary(rows,key) {
+    const diffs=rows.filter(r=>Number.isFinite(r.predicted[key])&&Number.isFinite(r.actual[key]))
+      .map(r=>r.predicted[key]-r.actual[key]);
+    if(!diffs.length) return [0,"—","—","—"];
+    const bias=mean(diffs);
+    return [diffs.length,fmt(mean(diffs.map(Math.abs)),2),fmt(bias,2),
+      diffs.length<2?"—":fmt(mean(diffs.map(x=>(x-bias)**2)),4)];
+  }
+
+  function monthlyErrors(periods) {
+    return table(["Mes UTC","Partidos","Error absoluto medio","Sesgo","Varianza"],
+      Array.from(periods,([period,rows])=>[period,...errorSummary(rows,monthlyStat)]));
+  }
 
   // training/routes_20261217.json, grupos por competición y total.
   function retrospective() {
@@ -115,15 +129,21 @@ const performancePanel = (() => {
       return fmt(mean(xs.map(x=>(x-avg)**2)),4);
     };
     const trendRows=Array.from(byPeriod,([period,set])=>[period,set.length,pct(metrics(set).accuracy,1),
-      fmt(metrics(set).brier,4),variance(set.map(r=>r.brier)),
-      variance(set.filter(r=>Number.isFinite(r.predicted.goals)).map(r=>r.predicted.goals-r.score[0]-r.score[1]))]);
+      fmt(metrics(set).brier,4),variance(set.map(r=>r.brier))]);
+    monthGroups=byPeriod;
     return `<div class="perf-grid">${box("Curvas de calibración",
       "<p>La diagonal marca una calibración ideal. Cada punto compara la probabilidad prevista (horizontal) con la frecuencia real (vertical). ECE es el error absoluto medio ponderado en diez tramos.</p>"+
       [-1,0,1,2].map(i=>reliability(rows,i)).join(""))}
       ${box("Patrones de error","<p>Las filas indican el pronóstico y las columnas el resultado final. Un exceso positivo indica sobreconfianza en puntos porcentuales.</p>"+
         table(["Pronóstico",...labels,"Exceso"],matrix))}</div>`+
-      box("Estabilidad mensual",table(["Mes UTC","Partidos","Acierto","Brier","Var. Brier","Var. error de goles"],trendRows)+
-      "<p>Varianza descriptiva de las pérdidas individuales y del error de goles con al menos dos registros. Las muestras pequeñas pueden fluctuar mucho.</p>");
+      box("Estabilidad mensual",table(["Mes UTC","Partidos","Acierto","Brier","Var. Brier"],trendRows)+
+      "<p>Varianza descriptiva de las pérdidas individuales con al menos dos registros.</p>")+
+      box("Error mensual de los totales",`<div class="perf-monthly-filter">
+        <label for="perfMonthlyStat">Variable</label>
+        <select id="perfMonthlyStat">${Object.entries(stats).map(([key,label])=>
+          `<option value="${key}" ${key===monthlyStat?"selected":""}>${esc(label)}</option>`).join("")}</select>
+        </div><div id="perfMonthlyErrors" aria-live="polite">${monthlyErrors(byPeriod)}</div>
+        <p>Solo cuentan los partidos con un total previsto y observado. Un sesgo positivo indica sobreestimación. La varianza se muestra a partir de dos partidos.</p>`);
   }
 
   function comparisons(rows,version) {
@@ -223,6 +243,11 @@ const performancePanel = (() => {
 
   function draw() {
     $("#performanceBody").innerHTML=historical?retrospective():personal();
+    const selector=$("#perfMonthlyStat");
+    if(selector) selector.onchange=()=>{
+      monthlyStat=selector.value;
+      $("#perfMonthlyErrors").innerHTML=monthlyErrors(monthGroups);
+    };
   }
 
   async function load(useArchive=historical) {

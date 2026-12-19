@@ -5,3 +5,5 @@
 .perf-calibration circle:hover { fill:var(--good); r:6px; }
 .perf-box .table-wrap { max-height:390px; overflow:auto; }
 .perf-box .table-wrap thead th { position:sticky; top:0; background:var(--surface-solid); z-index:1; }
+.perf-monthly-filter { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
+.perf-monthly-filter select { max-width:100%; }
