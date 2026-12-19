@@ -1885,7 +1885,7 @@ function renderOverview() {
   const windowText = analysis.window === "all" ? "toda la temporada" : `últimos ${analysis.window} partidos`;
   return `
     <div class="overview-toolbar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <span class="inline-note">${icon("clock")}Ventana: ${esc(windowText)} · ${esc(analysis.generated_at ? new Date(analysis.generated_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : "")}</span>
+      <span class="inline-note">${icon("clock")}Ventana: ${esc(windowText)} · ${analysisAge(analysis)}</span>
       <span style="flex:1"></span>
       <label class="select-field inline">Cambiar <select id="analysisWindowSelect" aria-label="Cambiar ventana de análisis">${windowOptions(analysis.window)}</select></label>
       <button class="soft-button" type="button" data-action="export-analysis-json">${icon("download")}JSON</button>
@@ -2081,7 +2081,64 @@ function renderWarnings(warnings) {
 /* --------------------------------------------------------------------------
    Simulación
    -------------------------------------------------------------------------- */
+function ageLabel(timestamp) {
+  const minutes = Math.floor((Date.now() - timestamp) / 60000);
+  if (minutes < 0) return "revisar reloj";
+  if (!minutes) return "hace menos de un minuto";
+  if (minutes < 60) return `hace ${minutes} min`;
+  if (minutes < 1440) return `hace ${Math.floor(minutes / 60)} h`;
+  const days = Math.floor(minutes / 1440);
+  return `hace ${days} día${days === 1 ? "" : "s"}`;
+}
+
+function analysisAge(analysis) {
+  const time = Date.parse(analysis?.generated_at);
+  if (!Number.isFinite(time)) return "Análisis sin fecha";
+  const date = new Date(time).toLocaleString("es-ES", {dateStyle:"short", timeStyle:"short"});
+  return `Análisis del ${esc(date)} (<time data-analysis-time="${time}">${ageLabel(time)}</time>)`;
+}
+
+setInterval(() => {
+  document.querySelectorAll("time[data-analysis-time]").forEach(el => {
+    el.textContent = ageLabel(Number(el.dataset.analysisTime));
+  });
+}, 60000);
+
+function forecastNotice(analysis) {
+  const gaps = [];
+  for (const side of ["home", "away"]) {
+    const team = analysis?.teams?.[side];
+    const label = team?.team?.name || (side === "home" ? "Local" : "Visitante");
+    const total = team?.sample_size, count = team?.stats_sample_size;
+    if (total === 0) gaps.push(`${label} sin antecedentes`);
+    else if (!Number.isInteger(total) || !Number.isInteger(count)) gaps.push(`${label} sin cobertura conocida`);
+    else if (count < total) gaps.push(`${label} con estadísticas en ${count} de ${total} partidos`);
+  }
+  return gaps.length ? "Datos incompletos: " + gaps.join(" · ") : "";
+}
+
+async function copyForecast() {
+  const summary = state.simulation;
+  const w = summary?.probabilities?.winner;
+  if (!["home","draw","away"].every(k => Number.isFinite(w?.[k]))) {
+    toast("Pronóstico 1X2 incompleto", "Vuelve a simular el partido.", "error");
+    return;
+  }
+  const text = ["NxtGol · Pronóstico 1X2 · Motor principal",
+    `1 · ${summary.teams?.home?.name || "Local"}: ${pct(w.home, 1)}`,
+    `X · Empate: ${pct(w.draw, 1)}`,
+    `2 · ${summary.teams?.away?.name || "Visitante"}: ${pct(w.away, 1)}`,
+    forecastNotice(state.analysis)].filter(Boolean).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Pronóstico copiado");
+  } catch {
+    toast("No se pudo copiar", "Comprueba el permiso del portapapeles.", "error");
+  }
+}
+
 function renderSimulation() {
+  const notice = forecastNotice(state.analysis);
   if (!state.analysis) {
     return renderAnalysisCTA(state.analysisJob?.status === "running");
   }
@@ -2095,9 +2152,12 @@ function renderSimulation() {
     <label class="control-field" style="width:86px"><span>Semilla</span><input id="simSeed" type="number" value="${esc(seed)}" aria-label="Semilla aleatoria" ${running ? "disabled" : ""}></label>
     <label class="control-field"><span>Ventana</span><select id="simWindow" aria-label="Ventana de análisis para la simulación" ${running ? "disabled" : ""}>${windowOptions(analysis.window)}</select></label>
     <button class="primary-button" type="button" data-action="run-simulation" ${running ? "disabled" : ""}>${icon(running ? "refresh" : "play")}${running ? "Simulando…" : state.simulation ? "Volver a simular" : "Simular partido"}</button>
+    ${state.simulation && !running ? `<button class="soft-button" type="button" data-action="copy-forecast">${icon("copy")}Copiar pronóstico</button>` : ""}
     <button class="soft-button" type="button" data-action="clear-cache" ${running ? "disabled" : ""}>${icon("trash")}Vaciar caché</button>
   </div>
   <div class="sim-context">${icon("info")}<span>${esc(simulationContext())}</span></div>
+  <p class="inline-note">${analysisAge(state.analysis)}</p>
+  ${notice ? `<div class="warning-box">${icon("alert")}<span>${esc(notice)}</span></div>` : ""}
   ${running ? renderSimulationProgress() : ""}
   ${state.simJob?.status === "error" ? `<div class="warning-box" style="margin-top:10px">${icon("alert")}<div><strong>No se pudo simular.</strong><br>${esc(state.simJob.error || "Error desconocido.")}</div></div>` : ""}`;
   if (!state.simulation) {
@@ -4133,6 +4193,10 @@ function handleDetailClick(event) {
   }
   if (action === "analyze") {
     analyzeMatch(true);
+    return;
+  }
+  if (action === "copy-forecast") {
+    copyForecast();
     return;
   }
   if (action === "simulate") {
