@@ -6,6 +6,20 @@ binaries = []
 hiddenimports = []
 from pathlib import Path
 import sys
+import shutil
+import subprocess
+
+if Path('sofascore/models/ensemble.json').is_file():
+    datas.append(('sofascore/models/ensemble.json', 'sofascore/models'))
+
+# Builds without the Rust toolchain retain the NumPy implementation.
+if shutil.which("rustc"):
+    native = Path(workpath) / ("histogram" + (".dll" if sys.platform == "win32" else ".dylib" if sys.platform == "darwin" else ".so"))
+    native.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["rustc", "--crate-type=cdylib", "--edition=2021", "-O",
+                    "-C", "panic=abort", "-C", "strip=symbols",
+                    "sofascore/histogram.rs", "-o", str(native)], check=True)
+    binaries.append((str(native.resolve()), 'sofascore'))
 
 # Python 3.15 con GIL guarda la DLL de compatibilidad abi3t fuera de la
 # carpeta principal. El módulo nativo de curl_cffi la importa en Windows.

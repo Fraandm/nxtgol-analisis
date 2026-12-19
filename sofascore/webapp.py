@@ -571,6 +571,11 @@ class WebService:
                     "cached": True,
                 }
 
+        if os.environ.get("NXTGOL_OFFLINE_DAY") == "1":
+            old = workspace.remember(self.storage, key) or {"matches": [], "stamp": None}
+            return dict(day=parsed_day, matches=old["matches"], count=len(old["matches"]),
+                        stage=stage, partial=stage!="all", cached=True, offline=True, stamp=old["stamp"])
+
         tournament_filter = None
         if stage == "initial":
             tournament_filter = self._initial_tournament

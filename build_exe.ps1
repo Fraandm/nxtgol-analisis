@@ -1,6 +1,8 @@
-# Genera SofaScore.exe (un solo archivo, sin consola).
+# Genera NxtGol.exe (un solo archivo, sin consola).
 # Uso: clic derecho > "Ejecutar con PowerShell" o:
 #   powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+
+param([switch]$Preview)
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
@@ -28,16 +30,27 @@ if ($LASTEXITCODE -ne 0) {
     & $python @pythonArgs -m pip install --disable-pip-version-check pyinstaller
 }
 
-& $python @pythonArgs -c "from curl_cffi import requests; import numpy, tzdata, cryptography.hazmat.primitives.asymmetric.ed25519"
+& $python @pythonArgs -c "from curl_cffi import requests; import numpy, tzdata, reportlab, xlsxwriter, cryptography.hazmat.primitives.asymmetric.ed25519"
 if ($LASTEXITCODE -ne 0) {
     throw "Comprueba las dependencias de requirements.txt antes de compilar."
 }
 
-Write-Host "Compilando SofaScore.exe..."
+Write-Host "Compilando NxtGol.exe..."
 & $python @pythonArgs -m PyInstaller --noconfirm --clean SofaScore.spec
 if ($LASTEXITCODE -ne 0) { throw "Fallo PyInstaller. Se conserva el ejecutable previo." }
 
 Write-Host "Compilando cliente Rust / Tauri..."
+if ($Preview) {
+    # Otro directorio de destino impide confundir la compilación con el portable estable.
+    & cargo build --release --locked --features preview --manifest-path src-tauri/Cargo.toml --target-dir build/preview-target
+    if ($LASTEXITCODE) { throw 'Fallo al compilar la vista previa.' }
+    $exe = Join-Path $PSScriptRoot 'build/preview-target/release/sofascore-desktop.exe'
+    & $exe --smoke-test | Out-Null
+    if ($LASTEXITCODE) { throw 'Fallo al verificar el arranque de la vista previa.' }
+    New-Item -ItemType Directory -Force dist/preview | Out-Null
+    Copy-Item -LiteralPath $exe -Destination 'dist/preview/NxtGol-Preview.exe' -Force
+    return
+}
 & cargo build --release --locked --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target
 if ($LASTEXITCODE -ne 0) { throw "Fallo Cargo. Se conserva el ejecutable previo." }
 & "$PSScriptRoot\tools\sync_portable.ps1"

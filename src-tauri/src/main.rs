@@ -76,16 +76,54 @@ fn pair(args: &[String], flag: &str, sep: char) -> Option<(f64, f64)> {
 fn desktop(port: u16, args: &[String], smoke: bool) -> tauri::Result<i32> {
     let (w, h) = pair(args, "--size", 'x').unwrap_or((1440., 920.));
     let pos = pair(args, "--position", ',');
-    let url = format!("http://127.0.0.1:{port}/");
+    let suffix = if cfg!(feature = "preview") {
+        "?preview=1"
+    } else {
+        ""
+    };
+    let url = format!("http://127.0.0.1:{port}/{suffix}");
     let app = tauri::Builder::default()
         .setup(move |app| {
             let base = url.parse::<tauri::Url>()?;
             let origin = base.origin();
+            let panel_origin = origin.clone();
+            let handle = app.handle().clone();
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(base))
-                .title("SofaScore · Análisis de fútbol")
+                .title(if cfg!(feature = "preview") {
+                    "NxtGol · Vista previa de pronósticos"
+                } else {
+                    "NxtGol · Análisis de fútbol"
+                })
                 .inner_size(w.max(800.), h.max(580.))
                 .min_inner_size(800., 580.)
                 .on_navigation(move |url| url.origin() == origin)
+                .on_new_window(move |url, features| {
+                    use std::sync::atomic::{AtomicUsize, Ordering};
+                    use tauri::webview::NewWindowResponse;
+                    static NEXT: AtomicUsize = AtomicUsize::new(1);
+                    if url.origin() != panel_origin || !matches!(url.path(), "/" | "/api/health") {
+                        return NewWindowResponse::Deny;
+                    }
+                    let allowed = panel_origin.clone();
+                    let label = format!("panel-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+                    let child = WebviewWindowBuilder::new(
+                        &handle,
+                        label,
+                        WebviewUrl::External("about:blank".parse().unwrap()),
+                    )
+                    .window_features(features)
+                    .visible(!smoke)
+                    .title("NxtGol · Panel independiente")
+                    .min_inner_size(800., 580.)
+                    .on_navigation(move |dest| {
+                        dest.origin() == allowed || dest.as_str() == "about:blank"
+                    })
+                    .build();
+                    match child {
+                        Ok(window) => NewWindowResponse::Create { window },
+                        Err(_) => NewWindowResponse::Deny,
+                    }
+                })
                 .visible(!smoke);
             window = match pos {
                 Some((x, y)) => window.position(x, y),
@@ -132,11 +170,17 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
     }
     let ready = tmp.path().join("ready");
     if smoke {
-        cmd.env("LOCALAPPDATA", tmp.path()).args(["--port", "0"]);
+        cmd.env("LOCALAPPDATA", tmp.path())
+            .env("NXTGOL_OFFLINE_DAY", "1")
+            .args(["--port", "0"]);
         env::set_var("WEBVIEW2_USER_DATA_FOLDER", tmp.path().join("webview"));
     }
     if !smoke {
-        cmd.env("SOFASCORE_DESKTOP_EXE", env::current_exe()?);
+        if cfg!(feature = "preview") {
+            cmd.args(["--port", "0"]);
+        } else {
+            cmd.env("SOFASCORE_DESKTOP_EXE", env::current_exe()?);
+        }
     }
     let job = Job::new()?;
     let mut child = cmd
@@ -201,17 +245,26 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    #[cfg(feature = "preview")]
+    {
+        let data =
+            std::path::PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join("SofaScorePreview");
+        fs::create_dir_all(&data).expect("No se pudo crear el perfil de prueba");
+        env::set_var("LOCALAPPDATA", &data);
+        env::set_var("SOFASCORE_EXPERIMENTAL_1X2", "1");
+        env::set_var("WEBVIEW2_USER_DATA_FOLDER", data.join("webview"));
+    }
     let smoke = env::args().any(|a| a == "--smoke-test");
     let code = run(smoke).unwrap_or_else(|err| {
         if !smoke {
-            let msg: Vec<u16> = format!("No se pudo abrir SofaScore.\n{err}\0")
+            let msg: Vec<u16> = format!("No se pudo abrir NxtGol.\n{err}\0")
                 .encode_utf16()
                 .collect();
             unsafe {
                 MessageBoxW(
                     std::ptr::null_mut(),
                     msg.as_ptr(),
-                    windows_sys::w!("SofaScore"),
+                    windows_sys::w!("NxtGol"),
                     MB_ICONERROR,
                 );
             }
