@@ -240,10 +240,10 @@ class WebServiceTests(unittest.TestCase):
             second = self.service.analyze(1, 10)
         self.assertIs(first, second)
 
-        with patch("sofascore.webapp.simulation_cache.load_simulation", return_value=None), patch(
-            "sofascore.webapp.simulation.simulate_match", return_value=sample_summary()
+        with patch("sofascore.simulation_cache.load_simulation", return_value=None), patch(
+            "sofascore.simulation.simulate_match", return_value=sample_summary()
         ), patch(
-            "sofascore.webapp.simulation_cache.save_simulation"
+            "sofascore.simulation_cache.save_simulation"
         ), patch(
             "sofascore.webapp.form.analyze_match", return_value=analysis
         ):
@@ -304,7 +304,7 @@ class WebHTTPTests(unittest.TestCase):
             try:
                 with urllib.request.urlopen(base + "/", timeout=5) as response:
                     html = response.read().decode("utf-8")
-                self.assertIn("SofaScore", html)
+                self.assertIn("<strong>NxtGol</strong>", html)
                 self.assertIn("view-matches", html)
                 self.assertIn('class="skip-link"', html)
                 self.assertIn('aria-label="Buscar partidos"', html)
@@ -325,6 +325,27 @@ class WebHTTPTests(unittest.TestCase):
                         for region in bootstrap.get("regions", [])
                     )
                 )
+
+                for module in ("workspace", "trends", "scenarios", "performance", "live_insights"):
+                    for suffix, mime in (("js", "text/javascript"), ("css", "text/css")):
+                        path = f"/{module}.{suffix}"
+                        self.assertIn(path, html)
+                        with urllib.request.urlopen(base + path, timeout=5) as response:
+                            self.assertEqual(response.headers.get_content_type(), mime)
+                            self.assertTrue(response.read())
+                for path, key in (("/api/performance", "items"), ("/api/trends?kind=team", "names"),
+                                  ("/routes.json", "all")):
+                    with urllib.request.urlopen(base + path, timeout=5) as response:
+                        self.assertIn(key, json.load(response))
+                for ext, header in (("pdf", b"%PDF-"), ("xlsx", b"PK")):
+                    request = urllib.request.Request(
+                        base + "/api/report",
+                        data=json.dumps({"format": ext, "rows": [["Local - Visita", "Liga", .5, .3, .2,
+                                                                  None, .8, 2.5, "Nombre"]]}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.assertTrue(response.read().startswith(header))
 
                 request = urllib.request.Request(
                     base + "/api/preferences",

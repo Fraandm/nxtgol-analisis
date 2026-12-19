@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SofaScore · interfaz web local
+   NxtGol · interfaz web local
    Vanilla JS, sin dependencias. Todo se sirve desde 127.0.0.1.
    ========================================================================== */
 
@@ -787,7 +787,7 @@ async function refreshUpdates(manual = false) {
   clearTimeout(updateTimer);
   if (info.state === "ready" && !updateAnnounced) {
     updateAnnounced = true;
-    toast("Actualización de SofaScore", info.message, "info", 9000);
+    toast("Actualización de NxtGol", info.message, "info", 9000);
   }
   if (!["ready", "disabled"].includes(info.state)) {
     updateTimer = setTimeout(refreshUpdates, busy ? 2000 : 60000);
@@ -1014,9 +1014,9 @@ async function boot() {
     updateModelMini();
     updateStatusMeta();
     setView("matches", { silent: true });
-    await loadDay();
+    await desk.start();
     startLiveLoop();
-    setStatus("Listo. Datos de SofaScore cargados.");
+    if(!desk.offline && state.matches.length) setStatus("Listo. Datos de SofaScore cargados.");
   } catch (error) {
     console.error(error);
     setStatus("No se pudo iniciar la interfaz.", "error");
@@ -1038,6 +1038,12 @@ function safeParse(text, fallback) {
   }
 }
 
+function selectCaption() {
+  return window.HTMLSelectedContentElement
+    ? "<button type='button'><selectedcontent></selectedcontent></button>"
+    : "";
+}
+
 function buildStaticSelects() {
   const boot = state.boot || {};
   const regionSelect = $("#regionSelect");
@@ -1052,7 +1058,7 @@ function buildStaticSelects() {
   }
   const competitionSelect = $("#competitionSelect");
   if (competitionSelect) {
-    competitionSelect.innerHTML = (boot.competitions || [])
+    competitionSelect.innerHTML = selectCaption() + (boot.competitions || [])
       .map(
         (item) =>
           `<option value="${esc(item.key)}">${esc(item.label)}</option>`,
@@ -1113,6 +1119,7 @@ async function loadDay({ refresh = false } = {}) {
   setMatchListBusy(true);
   state.loadingRest = false;
   state.matches = [];
+  desk.render();
   state.matchesById = new Map();
   state.liveExtras = {};
   state.selectedId = null;
@@ -1146,6 +1153,7 @@ async function loadDay({ refresh = false } = {}) {
     const data = await api(`/api/day?${params.toString()}`);
     if (token !== state.dayToken) return;
     state.matches = data.matches || [];
+    desk.offline = Boolean(data.offline);
     state.matchesById = new Map(state.matches.map((match) => [match.id, match]));
     renderLeagueOptions();
     renderMatches();
@@ -1189,6 +1197,7 @@ async function loadDay({ refresh = false } = {}) {
     const merged = mergeMatches(state.matches, rest.matches || []);
     const before = state.matches.length;
     state.matches = merged;
+    desk.offline ||= Boolean(rest.offline);
     state.matchesById = new Map(state.matches.map((match) => [match.id, match]));
     renderLeagueOptions();
     renderMatches();
@@ -1208,6 +1217,7 @@ async function loadDay({ refresh = false } = {}) {
       const banner = $("#restBanner");
       if (banner) banner.hidden = true;
       renderMatches();
+      desk.fetchCards();
     }
   }
 }
@@ -1367,7 +1377,7 @@ function renderLeagueOptions() {
         .join("")}</optgroup>`,
     );
   }
-  select.innerHTML = options.join("");
+  select.innerHTML = selectCaption() + options.join("");
   const available = new Set(["all", "top5", "national", "other", "south"]);
   leagues.forEach((league) => available.add(`league:${league.id}`));
   select.value = available.has(state.league) ? state.league : "all";
@@ -1533,6 +1543,7 @@ function renderMatchRow(match) {
       <span class="score-value">${esc(score)}</span>
       <span class="league-tag">${flag(match.tournament?.category_id, match.tournament?.category)}${esc(shortName(match.tournament?.name || "—", 18))}</span>
     </div>
+    ${desk.strip(match)}
   </div>`;
 }
 
@@ -1794,6 +1805,7 @@ async function analyzeMatch(force = false) {
     );
     if (token !== state.analysisToken) return null;
     state.analysis = result;
+    desk.update(result);
     state.analysisJob = null;
     setDetailBusy(false);
     if (result?.match) {
@@ -1888,7 +1900,7 @@ function renderOverview() {
     <div class="grid-2" style="align-items:start">
       <div class="card card-pad">
         <div class="section-title">${icon("chart")}Comparación de forma</div>
-        ${renderComparison(comparison)}
+        ${desk.radar(comparison)}${renderComparison(comparison)}
       </div>
       <div class="card card-pad">
         <div class="section-title">${icon("info")}Contexto del partido</div>
@@ -2048,8 +2060,8 @@ function renderTeamBlock(block, name, side) {
 
 function renderForm(form) {
   if (!form) return "";
-  return String(form)
-    .slice(-5)
+  return String(form).replace(/\s+/g, "")
+    .slice(0,5)
     .split("")
     .map((result) => {
       const key = result.toUpperCase();
@@ -2097,7 +2109,7 @@ function renderSimulation() {
         <button class="primary-button" type="button" data-action="run-simulation" style="margin-top:14px">${icon("play")}Ejecutar simulación</button>
       </div>`;
   }
-  return `${controls}${renderSimulationResults(state.simulation)}`;
+  return `${controls}${desk.confidence(state.simulation)}${renderScenarioLab(state.simulation)}${renderSimulationResults(state.simulation)}`;
 }
 
 function simulationContext() {
@@ -2380,7 +2392,7 @@ function renderDonut(segments, centerValue, centerLabel) {
   const circles = segments
     .map((segment) => {
       const length = (Math.max(0, Number(segment.value || 0)) / total) * circumference;
-      const circle = `<circle cx="56" cy="56" r="${radius}" fill="none" stroke="${segment.color}" stroke-width="12" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}"><title>${esc(segment.label)}: ${pct(segment.value, 1)}</title></circle>`;
+      const circle = `<circle tabindex="0" data-hint="${esc(segment.label)} · ${pct(segment.value,1)}" cx="56" cy="56" r="${radius}" fill="none" stroke="${segment.color}" stroke-width="12" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}"><title>${esc(segment.label)}: ${pct(segment.value, 1)}</title></circle>`;
       offset += length;
       return circle;
     })
@@ -2416,7 +2428,7 @@ function renderHistogram(histogram) {
       const y = height - bottom - barHeight;
       const label = labels[index];
       const labelEvery = labels.length > 12 ? 2 : 1;
-      return `<rect class="hist-bar" x="${x}" y="${y}" width="${Math.max(2, barWidth - 2)}" height="${barHeight}" rx="2"><title>${esc(label)}: ${esc(pct((histogram.percent || [])[index] || 0, 1))}</title></rect>${index % labelEvery === 0 ? `<text class="hist-label" x="${x + barWidth / 2}" y="${height - 5}" text-anchor="middle">${esc(label)}</text>` : ""}`;
+      return `<rect class="hist-bar" tabindex="0" data-hint="${esc(label)} · ${fmtInt(count)} casos · ${fmt(histogram.percent?.[index],1)} %" x="${x}" y="${y}" width="${Math.max(2, barWidth - 2)}" height="${barHeight}" rx="2"><title>${esc(label)}: ${esc(pct((histogram.percent || [])[index] || 0, 1))}</title></rect>${index % labelEvery === 0 ? `<text class="hist-label" x="${x + barWidth / 2}" y="${height - 5}" text-anchor="middle">${esc(label)}</text>` : ""}`;
     })
     .join("");
   return `<svg class="histogram" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Distribución">
@@ -2605,6 +2617,7 @@ async function runSimulation() {
     );
     if (token !== state.simToken) return;
     state.simulation = result.summary;
+    desk.update(state.analysis,result.summary);
     state.simJob = null;
     setDetailBusy(false);
     state.simMetric = "goals";
@@ -3021,7 +3034,7 @@ function checkAlerts(updates) {
         );
         if ("Notification" in window && Notification.permission === "granted") {
           try {
-            new Notification(`SofaScore · ${favorite}`, {
+            new Notification(`NxtGol · ${favorite}`, {
               body: `${teamName(update.home_team)} ${score} ${teamName(update.away_team)}`,
             });
           } catch {
@@ -3464,15 +3477,15 @@ function openSettings() {
       <h3>Datos y directo</h3>
       <div class="setting-row">
         <div class="setting-copy"><strong>Zona horaria</strong><span>Se aplica a las horas y a la fecha de los partidos.</span></div>
-        <select class="settings-select" id="settingTimezone" aria-label="Zona horaria">${(state.boot?.timezones || []).map((timezone) => `<option value="${esc(timezone)}" ${timezone === state.timezone ? "selected" : ""}>${esc(timezone)}</option>`).join("")}</select>
+        <select class="settings-select" id="settingTimezone" aria-label="Zona horaria">${selectCaption()}${(state.boot?.timezones || []).map((timezone) => `<option value="${esc(timezone)}" ${timezone === state.timezone ? "selected" : ""}>${esc(timezone)}</option>`).join("")}</select>
       </div>
       <div class="setting-row">
         <div class="setting-copy"><strong>Región</strong><span>Europa, Sudamérica, selecciones o todas.</span></div>
-        <select class="settings-select" id="settingRegion" aria-label="Región">${(state.boot?.regions || []).map((region) => `<option value="${esc(region.key)}" ${region.key === state.region ? "selected" : ""}>${esc(region.label)}</option>`).join("")}</select>
+        <select class="settings-select" id="settingRegion" aria-label="Región">${selectCaption()}${(state.boot?.regions || []).map((region) => `<option value="${esc(region.key)}" ${region.key === state.region ? "selected" : ""}>${esc(region.label)}</option>`).join("")}</select>
       </div>
       <div class="setting-row">
         <div class="setting-copy"><strong>Competiciones</strong><span>Principales o todas las disponibles.</span></div>
-        <select class="settings-select" id="settingCompetitions" aria-label="Competiciones">${(state.boot?.competitions || []).map((competition) => `<option value="${esc(competition.key)}" ${competition.key === state.competitions ? "selected" : ""}>${esc(competition.label)}</option>`).join("")}</select>
+        <select class="settings-select" id="settingCompetitions" aria-label="Competiciones">${selectCaption()}${(state.boot?.competitions || []).map((competition) => `<option value="${esc(competition.key)}" ${competition.key === state.competitions ? "selected" : ""}>${esc(competition.label)}</option>`).join("")}</select>
       </div>
       <div class="setting-row">
         <div class="setting-copy"><strong>Auto en vivo</strong><span>Actualiza los marcadores cada 45 segundos.</span></div>
@@ -3498,7 +3511,7 @@ function openSettings() {
       <h3>Atajos</h3>
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px">${(state.boot?.shortcuts || []).map((shortcut) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--border);font-size:11px"><span style="color:var(--muted)">${esc(shortcut.action)}</span><kbd style="font-family:inherit;font-size:9px;color:var(--faint)">${esc(shortcut.keys)}</kbd></div>`).join("")}</div>
     </div>`,
-    footer: `<span class="left" style="font-size:10px;color:var(--faint)">SofaScore v${esc(state.boot?.version || "")}</span><button class="primary-button" type="button" data-close-modal>Listo</button>`,
+    footer: `<span class="left" style="font-size:10px;color:var(--faint)">NxtGol v${esc(state.boot?.version || "")}</span><button class="primary-button" type="button" data-close-modal>Listo</button>`,
   });
   $("#checkUpdates", modal)?.addEventListener("click", () => refreshUpdates(true));
   refreshUpdates();
@@ -3572,7 +3585,7 @@ function openHelp() {
     </div>
     <div class="settings-section">
       <h3>Acerca de</h3>
-      <p style="font-size:11px;color:var(--muted);margin:0">SofaScore · Análisis de forma v${esc(state.boot?.version || "")}. Datos de la API interna de SofaScore. Uso personal; las probabilidades no son una garantía de resultado.</p>
+      <p style="font-size:11px;color:var(--muted);margin:0">NxtGol · Análisis de forma v${esc(state.boot?.version || "")}. Datos de la API interna de SofaScore. Uso personal; las probabilidades no son una garantía de resultado.</p>
     </div>`,
     footer: `<button class="primary-button" type="button" data-close-modal>Entendido</button>`,
   });
@@ -3723,7 +3736,7 @@ function setView(name, { silent = false } = {}) {
   const searchWrap = $("#matchSearchWrap");
   if (searchWrap) searchWrap.hidden = name !== "matches";
   const dateCluster = $("#dateCluster");
-  if (dateCluster) dateCluster.hidden = name !== "matches" && name !== "live";
+  if (dateCluster) dateCluster.hidden = name !== "matches" && name !== "live" && name !== "desk";
   if (silent) return;
   const view = $(`#view-${name}`);
   if (view) view.scrollTop = 0;
@@ -3733,6 +3746,10 @@ function setView(name, { silent = false } = {}) {
     }
     renderLive();
     refreshLive({ silent: true });
+  } else if (name === "desk") {
+    desk.render();
+  } else if (name === "performance") {
+    loadPerformance();
   } else if (name === "journal") {
     loadJournal();
   } else if (name === "explorer") {
@@ -3750,6 +3767,7 @@ function setView(name, { silent = false } = {}) {
    Eventos
    -------------------------------------------------------------------------- */
 function bindEvents() {
+  bindPerformance();
   $$(".nav-item").forEach((button) => {
     button.addEventListener("click", () => {
       setView(button.dataset.view);
@@ -3805,6 +3823,8 @@ function bindEvents() {
   $("#refreshButton")?.addEventListener("click", () => {
     if (state.activeView === "matches") loadDay({ refresh: true });
     else if (state.activeView === "live") refreshLive();
+    else if (state.activeView === "desk") loadDay({refresh:true});
+    else if (state.activeView === "performance") loadPerformance();
     else if (state.activeView === "journal") refreshJournal();
     else if (state.activeView === "explorer") loadExplorer();
     else if (state.activeView === "model") loadModel();
@@ -3927,6 +3947,8 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
+    // El selector abierto gestiona Escape, las flechas y la búsqueda por letras.
+    if (event.target.closest("option, optgroup")) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const modalRoot = $("#modalRoot");
     if (modalRoot && !modalRoot.hidden) {

@@ -33,16 +33,14 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
+from . import workspace
 from . import (
     __version__,
     export,
     form,
-    neural,
     normalize,
     preview,
     regions,
-    simulation,
-    simulation_cache,
     storage,
 )
 from .client import ClientConfig, SofaScoreClient
@@ -248,13 +246,13 @@ class JobManager:
             return json.loads(json.dumps(job, default=_json_default)) if job else None
 
     def _cleanup_locked(self) -> None:
-        if len(self._jobs) < 80:
+        if len(self._jobs) < 16:
             return
         cutoff = time.time() - 1800
         for key in [
             key
             for key, job in self._jobs.items()
-            if (job.get("finished_at") or job.get("created_at") or 0) < cutoff
+            if job.get("finished_at") and (job["finished_at"] < cutoff or len(self._jobs) > 32 and job["finished_at"] < time.time()-60)
         ]:
             self._jobs.pop(key, None)
 
@@ -278,6 +276,8 @@ class WebService:
         except Exception as exc:  # noqa: BLE001 - la web sigue funcionando
             self.storage_error = str(exc)
         self.jobs = JobManager()
+        self.batch_lock = threading.Lock()
+        self.batch_stop = threading.Event()
         self.preferences = load_preferences()
         self._lock = threading.Lock()
         self._day_cache: Dict[Tuple[Any, ...], Tuple[float, List[Dict[str, Any]]]] = {}
@@ -398,6 +398,7 @@ class WebService:
 
     def model_info(self) -> Dict[str, Any]:
         root = Path(__file__).resolve().parents[1]
+        from . import neural
         metrics_path = root / "training" / "metrics.json"
         model_path = root / "sofascore" / "models" / "neural_model.npz"
         metrics: Dict[str, Any] = {}
@@ -576,22 +577,31 @@ class WebService:
         elif stage == "rest":
             tournament_filter = self._remaining_tournament
 
-        matches = upcoming.list_upcoming(
-            self.extractor,
-            parsed_day,
-            region=region,
-            competitions=competitions,
-            limit=500,
-            timezone_name=timezone_name,
-            include_finished=True,
-            include_live=True,
-            tournament_filter=tournament_filter,
-        )
+        try:
+            matches = upcoming.list_upcoming(
+                self.extractor,
+                parsed_day,
+                region=region,
+                competitions=competitions,
+                limit=5000,
+                timezone_name=timezone_name,
+                include_finished=True,
+                include_live=True,
+                tournament_filter=tournament_filter,
+            )
+        except (SofaScoreError, OSError):
+            old = workspace.remember(self.storage, key)
+            if not old:
+                raise
+            return dict(day=parsed_day, matches=old["matches"], count=len(old["matches"]),
+                        stage=stage, partial=stage!="all", cached=True, offline=True, stamp=old["stamp"])
         decorated = [
             self._decorate_match(match, timezone_name) for match in matches
         ]
         with self._lock:
             self._day_cache[key] = (time.time(), decorated)
+            if len(self._day_cache) > 12:
+                self._day_cache.pop(next(iter(self._day_cache)))
             if stage == "all":
                 for other_key in list(self._day_cache):
                     if other_key[:4] == key[:4] and other_key != key:
@@ -599,6 +609,7 @@ class WebService:
         if self.storage is not None:
             try:
                 self.storage.save_matches(decorated, parsed_day)
+                workspace.remember(self.storage, key, decorated)
             except Exception:
                 pass
         return {
@@ -641,7 +652,15 @@ class WebService:
         return {"matches": decorated, "count": len(decorated), "fetched_at": time.time()}
 
     def match_detail(self, match_id: int) -> Dict[str, Any]:
-        detail = self.extractor.get_match(int(match_id), sections=["lineups"])
+        try:
+            detail = self.extractor.get_match(int(match_id), sections=["lineups"])
+        except (SofaScoreError, OSError):
+            if self.storage:
+                with self.storage._connection() as db:
+                    row = db.execute("SELECT payload FROM matches WHERE id=?", (int(match_id),)).fetchone()
+                if row:
+                    return {"match":json.loads(row[0]), "offline":True}
+            raise
         match = detail.get("match")
         if not match:
             raise SofaScoreError("El partido no está disponible.")
@@ -682,17 +701,29 @@ class WebService:
 
         if progress:
             progress(0, 1, "Preparando el análisis…")
-        analysis = form.analyze_match(
-            self.extractor,
-            int(match_id),
-            window=window,
-            progress=progress,
-            include_lineups=True,
-            include_referee=True,
-            include_context=True,
-        )
+        try:
+            analysis = form.analyze_match(
+                self.extractor,
+                int(match_id),
+                window=window,
+                progress=progress,
+                include_lineups=True,
+                include_referee=True,
+                include_context=True,
+            )
+        except (SofaScoreError, OSError):
+            analysis = workspace.saved_analysis(self.storage, match_id, window)
+            if not analysis:
+                raise
+            with self._lock:
+                self._analysis_cache[key] = (0, analysis)
+                if len(self._analysis_cache) > 24:
+                    self._analysis_cache.pop(next(iter(self._analysis_cache)))
+            return analysis
         with self._lock:
             self._analysis_cache[key] = (time.time(), analysis)
+            if len(self._analysis_cache) > 24:
+                self._analysis_cache.pop(next(iter(self._analysis_cache)))
         if self.storage is not None:
             try:
                 self.storage.save_analysis(analysis)
@@ -719,13 +750,14 @@ class WebService:
         self,
         match_id: int,
         window: Any = 10,
-        iterations: int = simulation.DEFAULT_ITERATIONS,
+        iterations: Optional[int] = None,
         seed: Optional[int] = 42,
         use_cache: bool = True,
         progress: Optional[Callable[[int, int, str], None]] = None,
     ) -> Dict[str, Any]:
+        from . import simulation, simulation_cache
         try:
-            iterations = int(iterations)
+            iterations = simulation.DEFAULT_ITERATIONS if iterations is None else int(iterations)
         except (TypeError, ValueError):
             raise ValueError("El número de simulaciones debe ser un entero.")
         if not (
@@ -767,6 +799,14 @@ class WebService:
             simulation_cache.save_simulation(
                 summary, analysis, iterations, seed
             )
+        from . import ensemble
+        try:
+            summary["ensemble"] = ensemble.forecast(analysis, summary)
+        except (OSError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            # La alternativa no debe impedir registrar el motor principal.
+            import logging
+            logging.warning("Candidato 1X2 no disponible (%s)", type(exc).__name__)
+            summary["ensemble"] = {"models": 0, "unavailable": True}
         current_actual = analysis.get("actual")
         if current_actual is not None:
             summary["actual"] = current_actual
@@ -787,15 +827,21 @@ class WebService:
         meta["model_version"] = __version__
         stored["meta"] = meta
         prediction_id = None
-        if self.storage is not None:
+        if self.storage is not None and not analysis.get("offline"):
             try:
                 prediction_id = self.storage.save_prediction(stored, analysis)
             except Exception:
                 prediction_id = None
+            try:
+                workspace.save_card(self.storage, match_id, workspace.details(analysis, summary))
+            except Exception:
+                pass
         match_id_value = _safe_int((summary.get("meta") or {}).get("match_id"))
         if match_id_value is not None:
             with self._lock:
                 self._last_simulations[match_id_value] = summary
+                if len(self._last_simulations) > 24:
+                    self._last_simulations.pop(next(iter(self._last_simulations)))
         if progress:
             progress(3, 3, "Simulación lista.")
         return {
@@ -890,6 +936,7 @@ class WebService:
         if self.storage is not None:
             self.storage.clear()
         with self._lock:
+            self._day_cache.clear()
             self._analysis_cache.clear()
             self._last_simulations.clear()
 
@@ -973,6 +1020,7 @@ class WebService:
         base = re.sub(r"[^a-z0-9]+", "_", f"{home}_{away}".lower()).strip("_")
         fmt = (fmt or "json").lower()
         if fmt == "csv":
+            from . import simulation
             rows = simulation.summary_rows(summary)
             return (
                 self._export_csv_bytes(rows),
@@ -1266,6 +1314,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(updater.status if updater else {"state": "disabled"})
                 return
             if path == "/api/health":
+                from . import neural
                 predictions = 0
                 if self.service.storage is not None:
                     try:
@@ -1331,6 +1380,21 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                         )
                     }
                 )
+                return
+            if path == "/api/trends":
+                from . import trends
+                self._send_json(trends.query(self.service, q("kind"), q("name")))
+                return
+            if path == "/api/live-insights":
+                from .live_insights import snapshot
+                self._send_json(snapshot(self.service, int(q("id"))))
+                return
+            if path == "/api/layout":
+                self._send_json(workspace.layout(self.service.storage))
+                return
+            if path == "/api/performance":
+                store = self.service.storage
+                self._send_json(store.performance() if store else {"items": [], "simulated": 0})
                 return
             if path == "/api/accuracy":
                 self._send_json(self.service.accuracy())
@@ -1439,6 +1503,28 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self, path: str, query: Dict[str, List[str]], payload: Dict[str, Any]
     ) -> None:
         try:
+            if path == "/api/scenarios":
+                from . import scenarios
+                self._send_json(scenarios.compare(payload))
+                return
+            if path == "/api/layout":
+                self._send_json(workspace.layout(self.service.storage, payload))
+                return
+            if path == "/api/cards":
+                self._send_json(workspace.cards(self.service.storage, workspace.match_ids(payload)))
+                return
+            if path == "/api/jobs/batch":
+                self._send_json({"job": workspace.submit(self.service, workspace.match_ids(payload))})
+                return
+            if path == "/api/batch/cancel":
+                self.service.batch_stop.set()
+                self._send_json({"ok": True})
+                return
+            if path == "/api/report":
+                from .reports import export
+                content, mime, filename = export(payload)
+                self._send_bytes(content, mime, filename=filename)
+                return
             if path == "/api/updates":
                 updater = getattr(self.service, "updater", None)
                 self._send_json(updater.check() if updater else {"state": "disabled"})
@@ -1474,8 +1560,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     lambda progress: self.service.simulate(
                         match_id,
                         window=payload.get("window", 10),
-                        iterations=_safe_int(payload.get("iterations"))
-                        or simulation.DEFAULT_ITERATIONS,
+                        iterations=_safe_int(payload.get("iterations")),
                         seed=payload.get("seed"),
                         use_cache=bool(payload.get("use_cache", True)),
                         progress=progress,
@@ -1558,6 +1643,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"cleared": True})
                 return
             if path == "/api/simulation/cache":
+                from . import simulation_cache
                 deleted = simulation_cache.clear_simulation_cache()
                 with self.service._lock:
                     self.service._last_simulations.clear()
@@ -1665,7 +1751,7 @@ def launch_window(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sofascore-gui",
-        description="SofaScore · interfaz web local y modo clásico.",
+        description="NxtGol · interfaz web local y modo clásico.",
     )
     parser.add_argument(
         "--classic",
@@ -1719,6 +1805,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     service = WebService(workers=max(1, int(args.workers)))
+    if service.storage:
+        threading.Thread(target=workspace.daily_backup, args=(service.storage,), daemon=True).start()
     # El cliente Tauri usa exclusivamente su propio servidor. Si el puerto
     # está ocupado, start_server elegirá el siguiente disponible.
     ready = os.environ.get("SOFASCORE_DESKTOP_READY") if args.no_window else None
@@ -1751,6 +1839,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         staging = marker.with_suffix(".tmp")
         staging.write_text(str(server.server_address[1]), encoding="ascii")
         staging.replace(marker)
+        # Cargar NumPy en paralelo al inicio de WebView2.
+        threading.Thread(target=service.model_info, daemon=True).start()
     if args.no_window or args.browser:
         if args.browser and not args.no_window:
             webbrowser.open(url)

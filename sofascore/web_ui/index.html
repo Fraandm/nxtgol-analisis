@@ -4,9 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>SofaScore · Análisis de forma</title>
+  <title>NxtGol · Análisis de fútbol</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/scenarios.css">
+  <link rel="stylesheet" href="/live_insights.css">
+  <link rel="stylesheet" href="/performance.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/trends.css">
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Saltar al contenido principal</a>
@@ -30,14 +35,17 @@
           </svg>
         </div>
         <div class="brand-copy">
-          <strong>SofaScore</strong>
-          <span>Análisis de forma</span>
+          <strong>NxtGol</strong>
+          <span>Análisis de fútbol</span>
         </div>
         <span class="brand-version" id="brandVersion">…</span>
       </div>
 
       <nav class="nav" aria-label="Secciones">
         <span class="nav-label" aria-hidden="true">Principal</span>
+        <button class="nav-item" data-view="desk" type="button">
+          <span class="nav-icon" data-icon="star" aria-hidden="true"></span><span>Mi jornada</span>
+        </button>
         <button class="nav-item is-active" data-view="matches" type="button" aria-current="page">
           <span class="nav-icon" data-icon="ball" aria-hidden="true"></span>
           <span>Partidos</span>
@@ -51,6 +59,9 @@
         <button class="nav-item" data-view="journal" type="button">
           <span class="nav-icon" data-icon="notebook" aria-hidden="true"></span>
           <span>Cuaderno</span>
+        </button>
+        <button class="nav-item" data-view="performance" type="button">
+          <span class="nav-icon" data-icon="chart" aria-hidden="true"></span><span>Rendimiento</span>
         </button>
         <button class="nav-item" data-view="previews" type="button">
           <span class="nav-icon" data-icon="file" aria-hidden="true"></span>
@@ -129,6 +140,7 @@
         </div>
 
         <div class="topbar-spacer"></div>
+        <button class="icon-button" id="detach" title="Abrir vista en otra ventana" aria-label="Abrir vista en otra ventana"><span data-icon="external"></span></button>
 
         <div class="search-field top-search" id="matchSearchWrap">
           <span data-icon="search" aria-hidden="true"></span>
@@ -177,6 +189,15 @@
         <span class="matches-count" id="matchesCount" role="status" aria-live="polite">Cargando…</span>
       </div>
 
+      <section class="view" id="view-desk">
+        <div class="page-head"><div><p class="eyebrow" id="deskDay">NxtGol</p><h1>Mi jornada</h1>
+          <p class="page-subtitle" id="deskSummary"></p></div>
+          <div class="page-actions"><button class="soft-button" id="deskEdit">Personalizar</button>
+          <button class="primary-button" id="deskBatch">Analizar jornada</button></div></div>
+        <div id="deskOptions" hidden></div>
+        <div id="deskProgress" role="status"></div>
+        <div id="deskPanels"></div>
+      </section>
       <section class="view is-active" id="view-matches">
         <div class="matches-layout">
           <div class="match-list-pane">
@@ -185,6 +206,7 @@
                 <h1 id="listTitle">Partidos</h1>
                 <p id="listSubtitle">Selecciona un partido para analizarlo.</p>
               </div>
+              <button class="subtle-button" id="density" aria-pressed="false" title="Vista compacta" aria-label="Vista compacta"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6"><path d="M1 2h14M1 6h14M1 10h14M1 14h14"/></svg></button>
               <button class="subtle-button" id="collapseFilters" type="button" title="Mostrar u ocultar filtros" aria-label="Mostrar u ocultar filtros">
                 <span data-icon="filter" aria-hidden="true"></span>
               </button>
@@ -212,6 +234,7 @@
               </div>
               <h2>Tu centro de análisis</h2>
               <p>Elige un partido de la lista para ver la forma reciente, simular el resultado y generar una previa.</p>
+              <button class="soft-button" id="openPerformance"><span data-icon="chart"></span>Ver rendimiento</button>
               <div class="empty-features">
                 <span><span data-icon="check"></span> Forma y comparación</span>
                 <span><span data-icon="check"></span> Monte Carlo</span>
@@ -307,6 +330,23 @@
         </div>
       </section>
 
+      <section class="view" id="view-performance">
+        <div class="page-head">
+          <div><p class="eyebrow">Laboratorio de pronósticos</p><h1>Centro de rendimiento</h1>
+          <p class="page-subtitle">Acierto, calibración y errores a los 90 minutos.</p></div>
+          <div class="page-actions"><button class="soft-button" id="perfReload">Actualizar</button></div>
+        </div>
+        <div class="perf-tools">
+          <div class="perf-switch"><button id="personal" aria-pressed="true">Mi historial</button>
+          <button id="archive" aria-pressed="false">Prueba retrospectiva</button></div>
+          <div id="perfFilters">
+            <label class="select-field"><span class="select-label">Periodo</span><select id="perfDays"><option value="0">Todo</option><option value="30">30 días</option><option value="90">90 días</option></select></label>
+            <label class="select-field"><span class="select-label">Liga</span><select id="perfLeague"></select></label>
+            <label class="select-field"><span class="select-label">Modelo</span><select id="perfVersion"></select></label>
+          </div>
+        </div>
+        <div id="performanceBody" aria-live="polite"></div>
+      </section>
       <section class="view" id="view-previews">
         <div class="page-head">
           <div>
@@ -451,5 +491,10 @@
   <div class="toast-root" id="toastRoot" aria-live="polite" aria-atomic="false"></div>
 
   <script src="/app.js"></script>
+  <script src="/performance.js"></script>
+  <script src="/scenarios.js"></script>
+  <script src="/live_insights.js"></script>
+  <script src="/trends.js"></script>
+  <script src="/workspace.js"></script>
 </body>
 </html>
