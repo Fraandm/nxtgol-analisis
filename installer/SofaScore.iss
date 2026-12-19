@@ -1,13 +1,13 @@
-; Instalador de SofaScore para Windows.
+; Instalador de NxtGol para Windows.
 ; Compilar con: ISCC.exe /DMyAppVersion=2.1.2 installer\SofaScore.iss
 
-#define MyAppName "SofaScore"
+#define MyAppName "NxtGol"
 #ifndef MyAppVersion
   #define MyAppVersion "2.1.2"
 #endif
 #define MyAppPublisher "Fraandm"
 #define MyAppURL "https://github.com/Fraandm/sofascore-analisis"
-#define MyAppExeName "SofaScore.exe"
+#define MyAppExeName "NxtGol.exe"
 #define MyAppId "{{AAD5B64A-F955-4C41-B9E2-C7C6121B090D}"
 
 [Setup]
@@ -26,7 +26,7 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist-installer
-OutputBaseFilename=SofaScore-Setup-{#MyAppVersion}
+OutputBaseFilename=NxtGol-Setup-{#MyAppVersion}
 SetupIconFile=assets\sofascore.ico
 Compression=lzma2
 SolidCompression=yes
@@ -54,6 +54,9 @@ Source: "..\dist\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "..\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+; El actualizador 2.1.x comprueba el SHA-256 del archivo original tras instalar.
+Source: "..\{#MyAppExeName}"; DestDir: "{app}"; DestName: "SofaScore.exe"; Flags: ignoreversion onlyifdestfileexists
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"

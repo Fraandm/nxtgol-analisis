@@ -45,7 +45,7 @@ from .client import ClientConfig, SofaScoreClient
 from .exceptions import SofaScoreError
 from .extractor import SofaScoreExtractor, parse_day, resolve_timezone
 
-APP_TITLE = "SofaScore · Análisis de forma"
+APP_TITLE = "NxtGol · Análisis de forma"
 REGION_LABELS = {
     "Todas": "ambas",
     "Europa": "europa",
@@ -664,7 +664,7 @@ class SofaScoreApp:
             label="Atajos y consejos", accelerator="F1", command=self._show_help
         )
         help_menu.add_separator()
-        help_menu.add_command(label="Acerca de SofaScore", command=self._about)
+        help_menu.add_command(label="Acerca de NxtGol", command=self._about)
         menubar.add_cascade(label="Ayuda", menu=help_menu)
         self.root.config(menu=menubar)
 
@@ -1092,7 +1092,7 @@ class SofaScoreApp:
         if old_status in live_statuses and new_status == "finished":
             messages.append(f"Final: {home} {new_home}-{new_away} {away}")
         if messages:
-            self._notify("SofaScore · Favoritos", " · ".join(messages), match.get("id"))
+            self._notify("NxtGol · Favoritos", " · ".join(messages), match.get("id"))
 
     def _apply_live_updates(self, live_matches: List[Dict[str, Any]]) -> None:
         self.live_refresh_running = False
@@ -1898,9 +1898,9 @@ class SofaScoreApp:
             else "modelo neuronal no disponible"
         )
         messagebox.showinfo(
-            "Acerca de SofaScore",
+            "Acerca de NxtGol",
             (
-                f"SofaScore · Análisis de forma {__version__}\n\n"
+                f"NxtGol · Análisis de forma {__version__}\n\n"
                 "Datos: API interna de SofaScore.\n"
                 f"Simulación: Monte Carlo con NumPy, {model_text}.\n"
                 "Gráficos: Canvas de Tkinter, sin dependencias externas.\n\n"

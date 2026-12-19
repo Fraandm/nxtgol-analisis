@@ -298,7 +298,7 @@ footer {{ color: #6a7480; font-size: .8rem; margin-top: 26px; }}
 <body>
 <main>
 {content}
-<footer>Generado el {generated} · SofaScore · Análisis de forma</footer>
+<footer>Generado el {generated} · NxtGol · Análisis de forma</footer>
 </main>
 </body>
 </html>

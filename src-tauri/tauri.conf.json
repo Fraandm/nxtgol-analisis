@@ -1,5 +1,5 @@
 {
-  "productName": "SofaScore",
+  "productName": "NxtGol",
   "version": "2.1.2",
   "identifier": "com.fraandm.sofascore",
   "app": { "windows": [], "security": { "capabilities": [] } },

@@ -65,22 +65,24 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SofaScore-installer
+          name: NxtGol-installer
           path: |
-            SofaScore.exe
+            NxtGol.exe
             dist-installer/*.exe
             dist-installer/SHA256SUMS.txt
             dist-installer/update.json
+            dist-installer/nxtgol-update.json
           if-no-files-found: error
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: SofaScore ${{ github.ref_name }}
+          name: NxtGol ${{ github.ref_name }}
           generate_release_notes: true
           files: |
-            SofaScore.exe
+            NxtGol.exe
             dist-installer/*.exe
             dist-installer/SHA256SUMS.txt
             dist-installer/update.json
+            dist-installer/nxtgol-update.json

@@ -21,7 +21,8 @@ from .update_key import PUBLIC_KEY
 
 REPO = "Fraandm/sofascore-analisis"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
-PORTABLE = "SofaScore.exe"
+PORTABLE = "NxtGol.exe"
+MANIFEST = "nxtgol-update.json"
 
 
 def number(version):
@@ -39,7 +40,7 @@ def digest(path):
 
 
 def request(url):
-    return urlopen(Request(url, headers={"User-Agent": f"SofaScoreDesktop/{__version__}"}), timeout=20)
+    return urlopen(Request(url, headers={"User-Agent": f"NxtGolDesktop/{__version__}"}), timeout=20)
 
 
 def read_json(url):
@@ -59,7 +60,7 @@ def verify(document, version):
     if payload["product"] != "com.fraandm.sofascore" or payload["version"] != version:
         raise ValueError("product/version")
     files = payload["files"]
-    if set(files) != {PORTABLE, f"SofaScore-Setup-{version}.exe"} or not all(
+    if set(files) != {PORTABLE, f"NxtGol-Setup-{version}.exe"} or not all(
         re.fullmatch("[a-f0-9]{64}", value) for value in files.values()
     ):
         raise ValueError("files")
@@ -74,8 +75,9 @@ def artifact(target, version):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0,
                             winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as handle:
             location = winreg.QueryValueEx(handle, "InstallLocation")[0]
-        if location and target == Path(location) / PORTABLE:
-            return f"SofaScore-Setup-{version}.exe"
+        if (location and target.parent == Path(location)
+                and target.name.casefold() in {PORTABLE.casefold(), "sofascore.exe"}):
+            return f"NxtGol-Setup-{version}.exe"
     except FileNotFoundError:
         pass
     return PORTABLE
@@ -140,18 +142,18 @@ class Updater:
                 self.status = dict(state="current", message="Tienes la última versión estable.")
                 return
             base = f"https://github.com/{REPO}/releases/download/{tag}/"
-            doc = read_json(base + "update.json")
+            doc = read_json(base + MANIFEST)
             files = verify(doc, version)
             name = artifact(self.target, version)
             folder = config_dir() / "updates" / version
             folder.mkdir(parents=True, exist_ok=True)
             self.status = dict(state="downloading", message=f"Descargando v{version}…")
             download(base + name, folder / name, files[name])
-            atomic(folder / "update.json", json.dumps(doc))
+            atomic(folder / MANIFEST, json.dumps(doc))
             atomic(self.marker, version + "|" + digest(self.target))
             failed = (folder / "failed").exists()
             msg = "Falló la instalación anterior. Se reintentará" if failed else f"v{version} verificada. Se instalará"
-            self.status = dict(state="ready", message=msg + " al cerrar SofaScore.")
+            self.status = dict(state="ready", message=msg + " al cerrar NxtGol.")
         except Exception:
             self.status = dict(state="error", message="No se pudo obtener o verificar la actualización. Se reintentará automáticamente.")
 
@@ -176,7 +178,7 @@ def install(target, ticket):
     folder = root / "updates" / version
     failed = folder / "failed"
     try:
-        files = verify(json.loads((folder / "update.json").read_bytes()), version)
+        files = verify(json.loads((folder / MANIFEST).read_bytes()), version)
         name = artifact(target, version)
         source = folder / name
         if digest(source) != files[name] or digest(target) != original:

@@ -13,10 +13,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def sign(key, folder, version):
+def sign(key, folder, version, *, legacy=False):
     if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
         raise ValueError("Versión no válida")
-    files = [folder / "SofaScore.exe", folder / "dist-installer" / f"SofaScore-Setup-{version}.exe"]
+    name = "SofaScore" if legacy else "NxtGol"
+    output = folder / "dist-installer"
+    files = [(output if legacy else folder) / f"{name}.exe", output / f"{name}-Setup-{version}.exe"]
     payload = dict(product="com.fraandm.sofascore", version=version,
                    files={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
     message = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -39,4 +41,8 @@ if __name__ == "__main__":
         if public not in module.read_text():
             raise ValueError("La clave no corresponde al cliente")
         manifest = sign(key, ROOT, args.version)
-        (ROOT / "dist-installer/update.json").write_text(json.dumps(manifest, indent=2))
+        legacy = sign(key, ROOT, args.version, legacy=True)
+        if list(legacy["payload"]["files"].values()) != list(manifest["payload"]["files"].values()):
+            raise ValueError("Las copias de compatibilidad no coinciden")
+        (ROOT / "dist-installer/nxtgol-update.json").write_text(json.dumps(manifest, indent=2))
+        (ROOT / "dist-installer/update.json").write_text(json.dumps(legacy, indent=2))

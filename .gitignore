@@ -13,6 +13,7 @@ output/
 *.log
 backups/
 SofaScore.exe
+NxtGol.exe
 *.exe
 *.msi
 *.zip

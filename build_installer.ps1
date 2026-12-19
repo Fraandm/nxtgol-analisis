@@ -13,18 +13,18 @@ if ($versionText -notmatch '__version__\s*=\s*"([^"]+)"') {
 $version = $Matches[1]
 
 if (-not $SkipExe) {
-    Write-Host "Compilando SofaScore.exe..."
+    Write-Host "Compilando NxtGol.exe..."
     & (Join-Path $PSScriptRoot "build_exe.ps1")
     if ($LASTEXITCODE -ne 0) {
-        throw "Fallo al compilar SofaScore.exe."
+        throw "Fallo al compilar NxtGol.exe."
     }
 } else {
     & "$PSScriptRoot\tools\sync_portable.ps1" -AllowExisting
 }
 
-$appExe = Join-Path $PSScriptRoot "SofaScore.exe"
+$appExe = Join-Path $PSScriptRoot "NxtGol.exe"
 if (-not (Test-Path -LiteralPath $appExe)) {
-    throw "No existe SofaScore.exe. Ejecuta build_exe.ps1 primero."
+    throw "No existe NxtGol.exe. Ejecuta build_exe.ps1 primero."
 }
 
 $isccCandidates = @(
@@ -59,22 +59,27 @@ if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notm
 }
 
 $scriptPath = Join-Path $PSScriptRoot "installer\SofaScore.iss"
-Write-Host "Generando instalador para SofaScore $version..."
+Write-Host "Generando instalador para NxtGol $version..."
 & $iscc "/DMyAppVersion=$version" $scriptPath
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup devolvio el codigo $LASTEXITCODE."
 }
 
-$installer = Join-Path $outputDir "SofaScore-Setup-$version.exe"
+$installer = Join-Path $outputDir "NxtGol-Setup-$version.exe"
 if (-not (Test-Path -LiteralPath $installer)) {
     throw "No se genero el instalador esperado: $installer"
 }
 
 $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
 $appHash = (Get-FileHash -LiteralPath $appExe -Algorithm SHA256).Hash.ToLowerInvariant()
+# Los clientes 2.1.x exigen estos nombres exactos en GitHub.
+Copy-Item -LiteralPath $appExe -Destination (Join-Path $outputDir "SofaScore.exe") -Force
+Copy-Item -LiteralPath $installer -Destination (Join-Path $outputDir "SofaScore-Setup-$version.exe") -Force
 $checksumPath = Join-Path $outputDir "SHA256SUMS.txt"
 @(
+    "$appHash  NxtGol.exe",
     "$appHash  SofaScore.exe",
+    "$hash  SofaScore-Setup-$version.exe",
     "$hash  $(Split-Path -Leaf $installer)"
 ) | Set-Content -LiteralPath $checksumPath -Encoding ascii
 
@@ -84,7 +89,9 @@ Write-Host "SHA-256 instalador: $hash"
 Write-Host "SHA-256 portable:   $appHash"
 Write-Host "Sumas: $checksumPath"
 
-$manifest = Join-Path $outputDir 'update.json'
+$legacy = Join-Path $outputDir 'update.json'
+if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy }
+$manifest = Join-Path $outputDir 'nxtgol-update.json'
 if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
 if ($env:SOFASCORE_SIGNING_KEY -or (Test-Path "$env:LOCALAPPDATA\SofaScoreBuild\signing.dpapi")) {
     & "$PSScriptRoot\tools\sign_release.ps1" -Version $version
