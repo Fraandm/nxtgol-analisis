@@ -39,3 +39,15 @@
  .desk-cards>div:hover {transform:translateY(-2px);border-color:var(--accent)}
  .desk-radar polygon {animation:fadeUp .35s ease}
 }
+
+.desk-clear {margin-bottom:12px;text-decoration:underline}
+.desk-card-title {min-height:3em}
+.desk-probs {display:grid;gap:8px;margin:12px 0}
+.desk-probs>div>span {display:flex;justify-content:space-between;gap:8px;font-size:12px}
+.desk-bar {height:8px;margin-top:4px;background:var(--border);border-radius:8px;overflow:hidden}
+.desk-bar span {display:block;height:100%;background:var(--accent);border-radius:inherit}
+.desk-cards dl {margin:0}
+.desk-cards dl>div {display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--border)}
+.desk-cards dt,.desk-cards dd {margin:0}
+.desk-cards dd {text-align:right}
+.desk-link:focus-visible {outline:2px solid var(--accent);outline-offset:3px}

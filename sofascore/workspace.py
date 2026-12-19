@@ -53,16 +53,27 @@ def saved_analysis(store, match_id, window):
 
 
 def layout(store, settings=None):
+    """Combina solo los ajustes modificados, incluso entre ventanas de distintos procesos."""
     if store is None:
         raise ValueError("Almacenamiento no disponible")
     with store._write_lock, store._connection() as db:
         if settings is not None:
-            value = json.dumps(settings)
-            if len(value) > 65536:
-                raise ValueError("Demasiados filtros guardados")
-            db.execute("INSERT OR REPLACE INTO workspace_layout(id,payload) VALUES (1,?)", (value,))
+            db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT payload FROM workspace_layout WHERE id=1").fetchone()
-    return json.loads(row[0]) if row else {}
+        current = json.loads(row[0]) if row else {}
+        if settings is None:
+            return current
+        changes = dict(settings)
+        if "alerts" in changes:
+            if not isinstance(changes["alerts"], dict):
+                raise ValueError("Alertas no válidas")
+            changes["alerts"] = {**current.get("alerts", {}), **changes["alerts"]}
+        current.update(changes)
+        value = json.dumps(current)
+        if len(value) > 65536:
+            raise ValueError("Demasiados filtros guardados")
+        db.execute("INSERT OR REPLACE INTO workspace_layout(id,payload) VALUES (1,?)", (value,))
+        return current
 
 
 def remember(store, key, matches=None):

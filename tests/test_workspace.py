@@ -56,6 +56,16 @@ class WorkspaceTests(unittest.TestCase):
             workspace.layout(reopened, {"oversized": "x" * 65536})
         self.assertEqual(workspace.layout(reopened), layout)
 
+    def test_layout_keeps_independent_window_changes(self):
+        other = HistoryStore(self.path)
+        workspace.layout(self.store, {"pins": [1], "alerts": {"goal": False}})
+        workspace.layout(other, {"compact": True, "alerts": {"red": True}})
+        workspace.layout(self.store, {"pins": [], "liveThreshold": 15})
+        self.assertEqual(workspace.layout(other), {
+            "pins": [], "compact": True, "liveThreshold": 15,
+            "alerts": {"goal": False, "red": True},
+        })
+
     def test_offline_days_preserve_empty_results_and_expire_oldest(self):
         with patch("sofascore.workspace.time.time", side_effect=range(61)):
             for day in range(61):

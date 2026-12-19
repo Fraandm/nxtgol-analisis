@@ -14,7 +14,13 @@ const desk = (() => {
   const formatCell = (x,i)=>i===7?fmt(x):i>=2&&i<=6?pct(x,1):esc(x||"—");
   let prefs={order:Object.keys(panels),hidden:[],pins:[],filters:[],home:false}, running=false, runningDate, errorLog=[];
   let filter={search:"",sort:"probability",min:0,only:false};
-  const save=()=>post("layout",prefs).catch(e=>toast("No se guardó el panel",e.message,"error"));
+  let pendingSave=Promise.resolve();
+  function save(changes) {
+    const snapshot=structuredClone(changes);
+    pendingSave=pendingSave.then(()=>post("layout",snapshot))
+      .catch(e=>toast("No se guardó el panel",e.message,"error"));
+    return pendingSave;
+  }
 
   function strip(m) {
     const c=card(m);
@@ -89,9 +95,12 @@ const desk = (() => {
   function compare(){
     const group=state.matches.filter(m=>picks.has(m.id));
     if(!group.length) return "<p>Marca de dos a cuatro partidos en el explorador para comparar sus pronósticos.</p>";
-    return `<div class="desk-cards">${group.map(m=>`<div>${open(m)}${strip(m)}
-      ${row(m).map((v,i)=>i>=5?`<p>${labels[i]} · ${formatCell(v,i)}</p>`:"").join("")}
-      ${Object.entries(card(m).totals||{}).filter(([key])=>["shots","corners","fouls","cards"].includes(key)).map(([key,v])=>`<p>${({shots:"Tiros",corners:"Córneres",fouls:"Faltas",cards:"Tarjetas"})[key]} · ${fmt(v)}</p>`).join("")}</div>`).join("")}</div>`;
+    const metrics=["Forma local","Forma visitante",...labels.slice(5),"Tiros","Córneres","Faltas","Tarjetas"];
+    return `<button class="desk-link desk-clear" data-action="clear-compare">Vaciar comparación</button><div class="desk-cards">${group.map(m=>{
+      const forms=[0,1].map(i=>renderForm(card(m).form?.[i])||"—");
+      const values=[...forms,...row(m).slice(5).map((v,i)=>formatCell(v,i+5)),...["shots","corners","fouls","cards"].map(k=>fmt(card(m).totals?.[k]))];
+      return `<div><div class="desk-card-title">${open(m)}</div><div class="desk-probs" aria-label="Probabilidades 1X2">${probabilities(m).map((v,i)=>`<div><span>${["1 · Local","X · Empate","2 · Visitante"][i]} <strong>${pct(v)}</strong></span><div class="desk-bar" aria-hidden="true"><span style="width:${Number.isFinite(v)?Math.max(0,Math.min(100,v*100)):0}%"></span></div></div>`).join("")}</div><dl>${metrics.map((label,i)=>`<div><dt>${label}</dt><dd>${values[i]}</dd></div>`).join("")}</dl></div>`;
+    }).join("")}</div>`;
   }
 
   function trends() {
@@ -208,20 +217,31 @@ const desk = (() => {
     if(/^\d{4}-\d{2}-\d{2}$/.test(params.get("day"))) {state.date=params.get("day");updateDayCaption()}
     const loading=loadDay();
     const stored=await pending;
-    if(Array.isArray(stored?.order)&&stored.order.length===4&&new Set(stored.order).size===4&&stored.order.every(k=>Object.hasOwn(panels,k))) prefs={...prefs,...stored};
+    const order=stored?.order;
+    if(Array.isArray(order)&&order.length===4&&new Set(order).size===4&&order.every(k=>Object.hasOwn(panels,k))) prefs.order=order;
+    for(const key of ["pins","filters","hidden"]) if(Array.isArray(stored[key])) prefs[key]=stored[key];
+    for(const key of ["compact","home"]) if(typeof stored[key]==="boolean") prefs[key]=stored[key];
+    prefs.alerts=stored.alerts||{};
+    const threshold=$("#liveThreshold");
+    if(threshold){
+      if(Array.from(threshold.options).some(o=>o.value===String(stored.liveThreshold))) {
+        threshold.value=String(stored.liveThreshold);
+      }
+      threshold.addEventListener("change",()=>save({liveThreshold:Number(threshold.value)}));
+    }
     if(typeof prefs.compact==="boolean"){
       document.body.classList.toggle("compact-list",prefs.compact);
       $("#density").setAttribute("aria-pressed",prefs.compact);
     }
     $("#density").addEventListener("click",()=>{
       prefs.compact=document.body.classList.contains("compact-list");
-      save();
+      save({compact:prefs.compact});
     });
     for(const el of $$(".live-focus input[type=checkbox]")){
       if(typeof prefs.alerts?.[el.value]==="boolean") el.checked=prefs.alerts[el.value];
       el.addEventListener("change",()=>{
         prefs.alerts={...prefs.alerts,[el.value]:el.checked};
-        save();
+        save({alerts:{[el.value]:el.checked}});
       });
     }
     const view=$$(".nav-item").find(b=>b.dataset.view===target)?.dataset.view;
@@ -259,7 +279,7 @@ const desk = (() => {
       if(panel) prefs.hidden=el.checked?prefs.hidden.filter(k=>k!==panel):[...prefs.hidden,panel];
       else if(el.id==="deskHome") prefs.home=el.checked;
       else return;
-      save();render();
+      save(panel?{hidden:prefs.hidden}:{home:prefs.home});render();
     };
     $("#deskPanels").addEventListener("click",click);
     $("#deskOptions").addEventListener("click",click);
@@ -282,6 +302,7 @@ const desk = (() => {
   async function click(e){
     const button=e.target.closest("button");if(!button)return;
     const {up,down,action,game,pin,filter:index,remove}=button.dataset;
+    if(action==="clear-compare"){picks.clear();if($("#desk-compare")) $("#desk-compare").innerHTML=compare();if($("#deskGrid")) $("#deskGrid").innerHTML=grid();return}
     if(game){setView("matches");selectMatch(+game);return}
     if(pin) prefs.pins=prefs.pins.includes(+pin)?prefs.pins.filter(x=>x!==+pin):[...prefs.pins,+pin];
     else if(up!=null||down!=null){
@@ -299,7 +320,8 @@ const desk = (() => {
       }catch(err){toast("Informe",err.message,"error")}
       return;
     }else return;
-    save();render();
+    save(pin?{pins:prefs.pins}:up!=null||down!=null?{order:prefs.order}:{filters:prefs.filters});
+    render();
   }
 
   return {start,fetchCards,render,update,confidence,radar,strip,offline:false};
