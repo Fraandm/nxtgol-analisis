@@ -206,12 +206,19 @@ const performancePanel = (() => {
       <p>Comparación de simulaciones guardadas antes del inicio en tu historial completo. Cada comparación usa la misma simulación. Los partidos sin marcador verificado quedan pendientes.</p>
       ${groups.map(g=>`<article class="perf-prospective-group"><h3>${esc(g.base_version)} · ${esc(g.version)}</h3>
         <p><strong>${g.verified}</strong> verificados · <strong>${g.pending}</strong> pendientes · ${g.total} en total</p>
+        <div class="validation-progress">
+          <strong>${g.accuracy_delta_ci95 ? "Intervalo disponible" : "Recopilando evidencia"} · Mínimos para el intervalo del 95 %</strong>
+          <label>Partidos verificados · ${g.verified} / 30
+            <progress max="30" value="${Math.min(30,g.verified)}"></progress></label>
+          <label>Días UTC distintos · ${g.verified_days} / 10
+            <progress max="10" value="${Math.min(10,g.verified_days)}"></progress></label>
+        </div>
         ${table(["Medida","Base","Candidato","Diferencia"],[
           ["Acierto",percent(g.base?.accuracy),percent(g.candidate?.accuracy),points(g.delta?.accuracy)],
           ["Brier",number(g.base?.brier),number(g.candidate?.brier),number(g.delta?.brier)],
           ["Pérdida logarítmica",number(g.base?.log_loss),number(g.candidate?.log_loss),number(g.delta?.log_loss)],
           ["Sesgo de empates",points(g.base?.draw_bias),points(g.candidate?.draw_bias),points(g.delta?.draw_bias)]])}
-        <p>${g.accuracy_delta_ci95?`Intervalo del 95 % para la diferencia de acierto de ${points(g.accuracy_delta_ci95[0])} a ${points(g.accuracy_delta_ci95[1])}, con remuestreo por día UTC.`:`Para estimar el intervalo se requieren 30 partidos verificados y 10 días UTC distintos. Días disponibles: ${g.verified_days}.`}</p></article>`).join("")}
+        <p>${g.accuracy_delta_ci95?`Intervalo del 95 % para la diferencia de acierto de ${points(g.accuracy_delta_ci95[0])} a ${points(g.accuracy_delta_ci95[1])}, con remuestreo por día UTC.`:"Se necesitan ambos mínimos. Alcanzarlos no cambia el motor principal."}</p></article>`).join("")}
       <p>La diferencia se calcula restando la base al candidato. «pp» indica puntos porcentuales. Un Brier y una pérdida menores son mejores. Un sesgo positivo indica que se sobreestiman los empates.</p></section>`;
   }
 
