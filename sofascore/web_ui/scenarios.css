@@ -1,0 +1,23 @@
+.scenario-lab { margin:16px 0; padding:16px; border:1px solid var(--border); border-radius:16px; background:var(--surface-solid); font-size:13px; }
+.scenario-lab summary { font-weight:750; cursor:pointer; color:var(--accent); }
+.scenario-lab p { margin:10px 0; line-height:1.5; color:var(--muted); }
+.scenario-lab h3 { margin:18px 0 10px; font-size:14px; }
+.scenario-edit,.scenario-effects { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+.scenario-edit fieldset,.scenario-effects>div { border:1px solid var(--border); padding:10px; border-radius:12px; min-width:0; }
+.scenario-edit fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.scenario-edit legend { font-weight:700; padding-inline:5px; }
+.scenario-lab label { display:grid; gap:5px; min-width:0; font-size:12px; color:var(--muted); }
+.scenario-lab :is(input,select) { color:var(--text); background:var(--surface-2); border:1px solid var(--border); padding:7px; width:100%; min-width:0; border-radius:8px; font:inherit; }
+.scenario-tools { display:flex; align-items:end; gap:12px; flex-wrap:wrap; margin-bottom:15px; }
+.scenario-output { font-variant-numeric:tabular-nums; }
+.scenario-output :is(td,th:not(:first-child)) { text-align:right; }
+.scenario-effects b { float:right; color:var(--text); }
+.scenario-bars { display:flex; gap:3px; background:linear-gradient(0deg,var(--accent-soft),transparent); border-radius:10px; padding:5px; }
+.scenario-bars button { flex:1; min-width:0; padding:0; font:inherit; color:var(--text); border:0; background:none; cursor:crosshair; }
+.scenario-bars button:is(:hover,:focus-visible) { background:var(--accent-soft); }
+.scenario-bars span { display:flex; align-items:end; justify-content:center; height:155px; gap:1px; margin-bottom:6px; }
+.scenario-bars i { width:26%; border-radius:3px 3px 0 0; background:var(--muted); }
+.scenario-bars i:nth-child(2),.scenario-edit fieldset:first-child legend { --series:var(--accent); }
+.scenario-bars i:nth-child(3),.scenario-edit fieldset:last-child legend { --series:var(--good); }
+.scenario-bars i:not(:first-child) { background:var(--series); }
+.scenario-edit legend { color:var(--series); }
