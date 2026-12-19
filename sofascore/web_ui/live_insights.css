@@ -1,0 +1,11 @@
+.live-focus { margin-bottom:18px; padding:18px; }
+.live-focus h2 { font-size:17px; margin:0 0 14px; }
+.lf-tools { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
+.lf-tools label { max-width:100%; cursor:pointer; }
+.lf-tools select { max-width:min(350px,100%); }
+.lf-tools input { accent-color:var(--accent); }
+.lf-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,385px),1fr)); gap:20px; margin-block:18px; }
+.lf-columns svg { width:100%; height:auto; max-height:180px; }
+.lf-columns circle:hover { r:6px; }
+.live-focus p { color:var(--muted); line-height:1.55; margin:10px 0 0; }
+.live-focus summary { cursor:pointer; color:var(--accent); }
