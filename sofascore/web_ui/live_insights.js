@@ -10,10 +10,20 @@ document.addEventListener("DOMContentLoaded", () => {
     <strong>Alertas del partido</strong>
     <label><input type="checkbox" value="goal"> Goles</label>
     <label><input type="checkbox" value="red"> Expulsiones</label>
-    <label><input type="checkbox" value="shift"> Cambios ≥ 10 puntos</label></div>
+    <label><input type="checkbox" value="shift"> Cambios de tendencia</label>
+    <label class="select-field lf-threshold">Umbral de cambio
+      <select id="liveThreshold">
+        <option value="5">5 puntos porcentuales</option>
+        <option value="10" selected>10 puntos porcentuales</option>
+        <option value="15">15 puntos porcentuales</option>
+        <option value="20">20 puntos porcentuales</option>
+        <option value="25">25 puntos porcentuales</option>
+      </select>
+    </label></div>
     <div class="lf-body"></div><p role="status"></p>`;
   const select = panel.querySelector("select"), body = panel.querySelector(".lf-body");
   const status = panel.querySelector("[role=status]");
+  const threshold = panel.querySelector("#liveThreshold");
   const flags = {};
   panel.querySelectorAll("input").forEach(el => {
     flags[el.value] = el;
@@ -38,7 +48,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const notices = [];
       if (flags.goal.checked && last.score.some((n,i)=>n>previous.score[i])) notices.push("Gol");
       if (flags.red.checked && last.reds.some((n,i)=>n!=null && n>(previous.reds[i]??0))) notices.push("Expulsión");
-      if (flags.shift.checked && last.shift>=.1 && previous.shift<.1) notices.push("Cambio de tendencia");
+      const limit = Number(threshold.value || "10") / 100;
+      const isAboveThreshold = point => point.window > 0 && Number.isFinite(point.shift)
+        && point.shift + Number.EPSILON >= limit;
+      if (flags.shift.checked && isAboveThreshold(last) && !isAboveThreshold(previous)) {
+        notices.push("Cambio de tendencia");
+      }
       if (notices.length) toast(notices.join(" · "), name+" · "+last.score.join("–"));
     }
     previous=last;
