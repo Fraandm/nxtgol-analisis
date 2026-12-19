@@ -1398,8 +1398,11 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(workspace.layout(self.service.storage))
                 return
             if path == "/api/performance":
+                from .paired_metrics import summarize
                 store = self.service.storage
-                self._send_json(store.performance() if store else {"items": [], "simulated": 0})
+                report = store.performance() if store else {"items": [], "simulated": 0}
+                report["paired"] = summarize(report["items"])
+                self._send_json(report)
                 return
             if path == "/api/accuracy":
                 self._send_json(self.service.accuracy())

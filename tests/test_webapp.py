@@ -322,6 +322,38 @@ class WebServiceTests(unittest.TestCase):
 
 
 class WebHTTPTests(unittest.TestCase):
+    def test_performance_pairs_only_after_a_verified_score(self):
+        from tests.test_apps import analysis_payload, match_payload, summary_payload
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(Path(tmp) / "test.db")
+            service = webapp.WebService(client=object(), extractor=object(), store=store)
+            fixture = analysis_payload()
+            fixture.update(match=dict(match_payload(status="notstarted", home_score=None, away_score=None),
+                                      start_timestamp=200), actual={})
+            summary = summary_payload()
+            summary["meta"]["model_version"] = "base"
+            summary["ensemble"] = dict(version="challenger", models=5,
+                                       winner=dict(home=.1, draw=.2, away=.7))
+            with patch("sofascore.storage.time.time", return_value=100):
+                store.save_prediction(summary, fixture)
+            server, url = webapp.start_server(service, port=0)
+            try:
+                def read_pair():
+                    with urllib.request.urlopen(url + "/api/performance", timeout=5) as response:
+                        pair, = json.load(response)["paired"]
+                        return pair
+                before = read_pair()
+                self.assertEqual((before["pending"], before["verified"]), (1, 0))
+                self.assertIsNone(before["candidate"]["accuracy"])
+                store.update_match_result(dict(match_payload(), status_code=100))
+                after = read_pair()
+                self.assertEqual((after["pending"], after["verified"]), (0, 1))
+                self.assertEqual(after["delta"]["accuracy"], -1)
+                self.assertIsNone(after["accuracy_delta_ci95"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
     def test_static_and_api(self):
         tmp = Path(tempfile.mkdtemp())
         store = HistoryStore(tmp / "history.db")
