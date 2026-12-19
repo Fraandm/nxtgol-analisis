@@ -1,4 +1,6 @@
-# SofaScore Extractor
+# NxtGol
+
+Consulta la [guía de Mi jornada, simulaciones y rendimiento](NXTGOL.md) y la [validación del modelo candidato](training/ENSEMBLE.md).
 
 Programa de línea de comandos y aplicación de escritorio con interfaz web local para extraer datos de partidos de fútbol desde la API interna de SofaScore: calendario por fecha, resultados, estadísticas, alineaciones, incidencias, equipos, torneos, clasificaciones y jugadores.
 
@@ -12,18 +14,18 @@ Exporta a **JSON**, **JSONL** o **CSV** y funciona en Windows, Linux y macOS.
 
 ## Actualizaciones automáticas de Windows
 
-Desde la versión 2.1.0, SofaScore de escritorio busca versiones estables al abrir y cada seis horas. En **Ajustes → Actualizaciones automáticas** puedes consultar el estado y buscar ahora. Cuando veas el aviso de descarga verificada, cierra la aplicación y espera unos segundos antes de abrirla. Si tienes la 2.0.0, instala la 2.1.0 manualmente una vez.
+Desde la versión 2.1.0, la aplicación de escritorio busca versiones estables al abrir y cada seis horas. En **Ajustes → Actualizaciones automáticas** puedes consultar el estado y buscar ahora. Cuando veas el aviso de descarga verificada, cierra la aplicación y espera unos segundos antes de abrirla. Si tienes la 2.0.0, instala la 2.1.0 manualmente una vez.
 
 El instalador conserva la carpeta registrada y la edición portable sustituye su propio ejecutable. Necesitas permiso de escritura. Antes de instalar se copian el historial SQLite y las preferencias a `%LOCALAPPDATA%\sofascore-gui\updates\<versión>\backups`. Los originales permanecen en la carpeta de datos. Si falla la verificación, la aplicación sigue funcionando y volverá a comprobarlo.
 
-Para publicar, sincroniza la versión de Python, Tauri e Inno Setup y usa la etiqueta estable `vX.Y.Z`. El flujo Release prueba el instalador y firma `update.json` con Ed25519 mediante el secreto de Actions `SOFASCORE_SIGNING_KEY`. Adjunta siempre el manifiesto junto a ambos ejecutables de la misma compilación. Mantén la clave de firma original para que los clientes existentes puedan verificar las nuevas versiones.
+Para publicar, sincroniza la versión de Python, Tauri e Inno Setup y usa la etiqueta estable `vX.Y.Z`. El flujo Release prueba el instalador y firma `nxtgol-update.json` y `update.json` con Ed25519 mediante el secreto de Actions `SOFASCORE_SIGNING_KEY`. Adjunta ambos manifiestos, el portable y el instalador de la misma compilación, con sus copias de compatibilidad para los clientes 2.1.x. Mantén la clave de firma original para que los clientes existentes puedan verificar las nuevas versiones.
 
 ## Abrir desde el Explorador de Windows
 
 En la carpeta del proyecto hay un ejecutable listo para usar:
 
-- **`SofaScore.exe`** — doble clic para abrir la interfaz web local. No necesita tener Python instalado.
-- **`Iniciar SofaScore.cmd`** — alternativa que abre el programa desde el código fuente (usa `SofaScore.exe` si existe).
+- **`NxtGol.exe`** — doble clic para abrir la interfaz web local. No necesita tener Python instalado.
+- **`Iniciar NxtGol.cmd`** — abre `NxtGol.exe` si existe, usa `SofaScore.exe` si conservas el portable anterior y, si falta un ejecutable, inicia el programa desde el código fuente.
 
 La primera vez, Windows SmartScreen puede mostrar un aviso porque el ejecutable no está firmado digitalmente: pulsa **«Más información» → «Ejecutar de todas formas»**.
 
@@ -35,9 +37,9 @@ powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 
 La versión 2.0 para Windows requiere Rust estable con Cargo, las herramientas de C++ de Visual Studio, Windows SDK y las dependencias de `requirements.txt` para compilar. El script empaqueta Python con PyInstaller y compila el cliente Tauri 2 con Cargo. El ejecutable resultante incluye el motor y el modelo. Para usarlo solo hace falta WebView2. El instalador descarga el runtime de Microsoft si no está disponible.
 
-Al terminar correctamente, `build_exe.ps1` y `build_installer.ps1` actualizan el portable `SofaScore.exe` de la raíz. Si lo tienes abierto, la compilación espera a que lo cierres. La copia instalada en Windows puede seguir abierta. El script comprueba la versión y el SHA-256 y guarda el ejecutable anterior en `backups/portable/SofaScore.exe`. Si compilas directamente con Cargo, ejecuta `.\tools\sync_portable.ps1` para sincronizar la raíz.
+Al terminar correctamente, `build_exe.ps1` y `build_installer.ps1` actualizan el portable `NxtGol.exe` de la raíz. Si lo tienes abierto, la compilación espera a que lo cierres. La copia instalada en Windows puede seguir abierta. El script comprueba la versión y el SHA-256 y guarda el ejecutable anterior en `backups/portable/NxtGol.exe`. Si compilas directamente con Cargo, ejecuta `.\tools\sync_portable.ps1` para sincronizar la raíz.
 
-El modo `SofaScore.exe --smoke-test` inicia una ventana oculta con datos temporales y comprueba el servidor, el modelo, el cuaderno y la carga de la interfaz. Devuelve 0 si termina correctamente.
+El modo `NxtGol.exe --smoke-test` inicia una ventana oculta con datos temporales y comprueba el servidor, el modelo, el cuaderno y la carga de la interfaz. Devuelve 0 si termina correctamente.
 
 ### Instalador
 
@@ -53,7 +55,7 @@ El instalador es **por usuario**, no pide permisos de administrador, crea los ac
 powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
 ```
 
-El resultado queda en `dist-installer\SofaScore-Setup-<versión>.exe`, junto con `SHA256SUMS.txt`.
+El resultado queda en `dist-installer\NxtGol-Setup-<versión>.exe`, junto con `SHA256SUMS.txt`.
 
 ---
 
@@ -150,9 +152,9 @@ Los IDs (`team_id`, `tournament_id`, `event_id`, `player_id`, `season`) aparecen
 
 ## Interfaz web local (predeterminada)
 
-La aplicación usa una interfaz **HTML5 + CSS + JavaScript** servida por un servidor local en `127.0.0.1`. En Windows, `SofaScore.exe` abre una ventana nativa de Tauri 2 con WebView2. El cliente Rust inicia su propio servidor local y lo cierra al salir. El historial y las preferencias permanecen en `%LOCALAPPDATA%\sofascore-gui`. Las versiones anteriores y los modos clásico y web usan esa misma carpeta.
+La aplicación usa una interfaz **HTML5 + CSS + JavaScript** servida por un servidor local en `127.0.0.1`. En Windows, `NxtGol.exe` abre una ventana nativa de Tauri 2 con WebView2. El cliente Rust inicia su propio servidor local y lo cierra al salir. El historial y las preferencias permanecen en `%LOCALAPPDATA%\sofascore-gui`. Las versiones anteriores y los modos clásico y web usan esa misma carpeta.
 
-La interfaz clásica de Tkinter sigue incluida como respaldo: se abre con `SofaScore.exe --classic` o `python -m sofascore gui`. Comparte la misma base de datos, preferencias, análisis, simulación y modelo.
+La interfaz clásica de Tkinter sigue incluida como respaldo: se abre con `NxtGol.exe --classic` o `python -m sofascore gui`. Comparte la misma base de datos, preferencias, análisis, simulación y modelo.
 
 ### Abrir la aplicación
 
@@ -174,7 +176,7 @@ python -m sofascore gui
 python -m sofascore gui --theme oscuro
 ```
 
-También puedes usar `SofaScore.exe` con doble clic, `Iniciar SofaScore.cmd` o, si instalaste el paquete, `sofascore-gui` (web) y `sofascore-classic` (Tkinter).
+También puedes usar `NxtGol.exe` con doble clic, `Iniciar NxtGol.cmd` o, si instalaste el paquete, `sofascore-gui` (web) y `sofascore-classic` (Tkinter).
 
 ### Flujo de uso
 
@@ -303,7 +305,7 @@ La interfaz original sigue disponible para quien prefiera una ventana nativa o t
 ```bash
 python -m sofascore gui
 python -m sofascore gui --theme oscuro
-SofaScore.exe --classic
+NxtGol.exe --classic
 ```
 
 El modo clásico mantiene el listado, filtros, favoritos, análisis, simulación, gráficos, cuaderno, previas, explorador y API local. Sus preferencias y su historial son los mismos que los de la interfaz web.
@@ -985,8 +987,8 @@ Si recibes un `403` persistente:
 │   ├── train_gbm.py       # ensamble de gradient boosting (opcional)
 │   ├── metrics.json       # métricas de la última prueba
 │   └── data/              # dataset de entrenamiento
-├── SofaScore.exe          # ejecutable para Windows (doble clic)
-├── Iniciar SofaScore.cmd  # lanzador alternativo desde el código fuente
+├── NxtGol.exe          # ejecutable para Windows (doble clic)
+├── Iniciar NxtGol.cmd  # lanzador alternativo desde el código fuente
 ├── launcher.py            # punto de entrada del ejecutable
 ├── build_exe.ps1          # empaqueta Python y compila el cliente Rust
 ├── src-tauri/             # ventana de escritorio y gestión del motor local
@@ -1022,5 +1024,5 @@ Las pruebas cubren normalización, fechas, zonas horarias, exportación, regione
 - El H2H, el gráfico y los mejores jugadores se devuelven como JSON crudo de la API porque su estructura varía según el partido.
 - El xG, las ocasiones claras y los remates dentro del área no están disponibles en todas las competiciones. Si faltan, el modelo usa goles y el resto de estadísticas disponibles; las tasas concedidas por el rival también caen de vuelta a la producción propia.
 - La simulación Monte Carlo es un modelo probabilístico a partir de medias históricas: usa alineaciones y árbitro cuando están disponibles, pero no conoce lesiones de última hora, xG futuro ni el contexto del partido. Interpreta sus resultados como escenarios, no como certezas.
-- `SofaScore.exe` no está firmado digitalmente. Windows SmartScreen puede pedir confirmación la primera vez; es normal en ejecutables generados con PyInstaller.
+- `NxtGol.exe` no está firmado digitalmente. Windows SmartScreen puede pedir confirmación la primera vez; es normal en ejecutables generados con PyInstaller.
 - Respeta los límites de SofaScore. Este proyecto no pretende sustituir su API oficial ni sus datos licenciados.

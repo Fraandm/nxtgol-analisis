@@ -1,0 +1,26 @@
+# NxtGol · Guía de la vista experimental
+
+Para compilar desde PowerShell, ejecuta `.\build_exe.ps1 -Preview`. Genera `dist/preview/NxtGol-Preview.exe` con un perfil separado y sin actualizaciones automáticas.
+
+## Probar la jornada
+
+1. En **Mi jornada**, selecciona la fecha. En **Partidos** puedes elegir región y competiciones. La jornada usa la selección cargada.
+2. Fija partidos con la estrella de la tabla. Las estrellas de **Partidos** guardan equipos favoritos. **Personalizar** permite ocultar o mover bloques y elegir la vista inicial.
+3. **Analizar jornada** simula todos los partidos cargados con 2.000 iteraciones por partido y un máximo de tres a la vez. Los filtros de la tabla solo cambian la selección visible y exportada. Cancelar detiene los pendientes. Las operaciones ya iniciadas pueden finalizar. Cada simulación deja una entrada en el cuaderno según sus reglas de deduplicación.
+4. Ordena por probabilidad máxima del motor principal o por confianza o cobertura de la alternativa. Selecciona hasta cuatro partidos para verlos en paralelo. Guarda filtros para reutilizarlos. PDF y Excel incluyen las filas visibles y distinguen los campos sin datos.
+5. Usa el icono de ventana de la barra superior para separar una vista. Las ventanas comparten el almacenamiento del perfil y se pueden mover a otros monitores.
+
+## Interpretar los datos
+
+- En **Partidos**, al analizar un encuentro aparecen la forma y el radar. Cada eje se normaliza por separado. El mayor valor de un eje no implica necesariamente una ventaja. La forma empieza por el resultado más reciente. Las probabilidades aparecen después de simular. El modo compacto oculta la franja adicional.
+- En **Simulación** se conserva el motor principal. El nuevo conjunto de cinco modelos aporta otra lectura cuando hay cobertura. La confianza se deriva del acierto observado en el intervalo de calibración correspondiente. El indicador de calidad mide cobertura y la coincidencia cuenta votos. En **Qué influye en el pronóstico** puedes comparar los tres resultados con nueve grupos de variables sustituidos de uno en uno. Son cambios de probabilidad en puntos porcentuales y no efectos causales. Consulta [la validación y los límites del modelo](training/ENSEMBLE.md).
+- En el **Laboratorio de escenarios**, los tiempos se modelan de forma independiente mediante Poisson. Los controles A y B son hipótesis editables. No modifican las previsiones registradas. Los intervalos describen resultados posibles.
+- En **Sala de directo**, selecciona un partido en curso. La vista consulta cada 25 segundos, conserva una observación por minuto disponible y estima presión a partir de remates y córneres. La serie empieza al iniciar el seguimiento. No se reconstruyen minutos no observados. Los cambios de diez puntos disparan la alerta si está activada.
+- En **Rendimiento** solo se puntúan pronósticos previos con resultado reglamentario verificado. Los partidos simulados tras finalizar sirven para explorar, sin contar como aciertos prospectivos. Las comparaciones por versión emplean encuentros comunes. La prueba archivada de 703 partidos evalúa una alternativa anterior. El nuevo conjunto tiene su propio [informe de 1.670 partidos](sofascore/models/ensemble.validation.json).
+- **Tendencias** usa las observaciones disponibles en el historial local para equipos, ligas y árbitros. Una celda vacía indica que falta una medición.
+
+## Continuidad
+
+La aplicación conserva el identificador de Windows y la carpeta de perfil histórica. La vista experimental aislada usa el subdirectorio SofaScorePreview del directorio local de aplicaciones. El servicio guarda hasta 60 selecciones de jornada y recupera análisis locales si se interrumpe la conexión. Las instantáneas diarias de SQLite se conservan en la subcarpeta backups del perfil durante siete días de uso. Contienen el historial local y deben protegerse como la base original. Borrar el historial activo no elimina las copias anteriores.
+
+El [entrenamiento periódico](training/ENSEMBLE.md) se ejecuta desde el proyecto con datos locales actualizados. La tarea semanal es opcional. Los artefactos empaquetados requieren recompilar después de una promoción.
