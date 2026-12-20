@@ -56,6 +56,7 @@ def _conditional(block, remaining, tempo, weight, order):
     r = block["dispersion"]["shots"]
     q = mean / (r + mean)
     mass = (1 - q)**r * weights
+    advance = native_histogram.mass_stepper(mass, q) if mass.size >= 4096 else None
     columns = []
     cumulative = 0.0
     for k in range(256):
@@ -64,8 +65,12 @@ def _conditional(block, remaining, tempo, weight, order):
         cumulative += weight @ column
         if cumulative >= 1 - 1e-10:
             break
-        mass *= q
-        mass *= (k + r) / (k + 1)
+        factor = (k + r) / (k + 1)
+        if advance is None:
+            mass *= q
+            mass *= factor
+        else:
+            advance(factor)
     return np.column_stack(columns)
 
 

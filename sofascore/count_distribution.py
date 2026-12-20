@@ -46,6 +46,7 @@ def masses(mean, r, weights, common, limit):
     else:
         ratio = mean / (mean + r)
         mass = np.exp(-r * np.log1p(mean / r)) * weights
+    advance = native_histogram.mass_stepper(mass, ratio) if mass.size >= 4096 else None
     columns = []
     covered = 0.0
     for k in range(2048):
@@ -54,8 +55,12 @@ def masses(mean, r, weights, common, limit):
         covered += common @ col
         if k >= limit and covered >= 1 - 1e-7:
             return np.column_stack(columns)
-        mass *= ratio
-        mass *= (1 if r is None else r + k) / (k + 1)
+        factor = (1 if r is None else r + k) / (k + 1)
+        if advance is None:
+            mass *= ratio
+            mass *= factor
+        else:
+            advance(factor)
     raise ValueError(
         "La distribución no converge dentro del rango de eventos admitido."
     )

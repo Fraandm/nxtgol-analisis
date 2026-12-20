@@ -1,4 +1,18 @@
 //! Histograms without sample-sized allocations. Called through ctypes.
+/// Advance one step of the mass recurrence with two rounded products.
+///
+/// # Safety
+/// The caller owns disjoint aligned buffers of length n. Neither buffer may
+/// be accessed concurrently while this call runs.
+#[no_mangle]
+pub unsafe extern "C" fn mass_step(mass: *mut f64, ratio: *const f64, n: usize, factor: f64) {
+    let mass = std::slice::from_raw_parts_mut(mass, n);
+    let ratio = std::slice::from_raw_parts(ratio, n);
+    for (value, &ratio) in mass.iter_mut().zip(ratio) {
+        *value = (*value * ratio) * factor;
+    }
+}
+
 /// # Safety
 /// Input and output are disjoint, aligned arrays of length n and bins.
 /// Output must be zero-initialized. The caller owns both buffers.

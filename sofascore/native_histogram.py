@@ -45,6 +45,45 @@ def count(array, bins, step):
 
 
 @lru_cache(maxsize=1)
+def _load_mass_step():
+    try:
+        fn = _load_library().mass_step
+    except AttributeError:
+        return None
+    fn.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double)
+    fn.restype = None
+    return fn
+
+
+def mass_stepper(mass, ratio):
+    """Bind two disjoint buffers for exclusive use without forced resizing."""
+    for array in (mass, ratio):
+        if (type(array) is not np.ndarray or array.dtype != np.float64
+                or not array.flags.c_contiguous or not array.flags.aligned):
+            return None
+    if not mass.size or mass.shape != ratio.shape or not mass.flags.writeable:
+        return None
+
+    mass_ptr, ratio_ptr = mass.ctypes.data, ratio.ctypes.data
+    if abs(mass_ptr - ratio_ptr) < mass.nbytes:
+        return None
+    advance = _load_mass_step()
+    if advance is None:
+        return None
+
+    # Keep each exported buffer alive alongside its cached pointer.
+    mass_address, ratio_address = ctypes.c_void_p(mass_ptr), ctypes.c_void_p(ratio_ptr)
+    mass_address.buffer = memoryview(mass)
+    ratio_address.buffer = memoryview(ratio)
+    size = mass.size
+
+    def step(factor):
+        advance(mass_address, ratio_address, size, factor)
+
+    return step
+
+
+@lru_cache(maxsize=1)
 def _load_total_cdf():
     try:
         fn = _load_library().total_cdf

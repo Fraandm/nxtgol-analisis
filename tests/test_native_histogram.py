@@ -61,9 +61,28 @@ for values in [
         values, _histogram_limit(values, 34, 80, 2), 2
     )
 
+for size in (1, 4096, 9216, 36864):
+    mass = rng.random(size)
+    expected = mass.copy()
+    ratio = rng.random(size)
+    advance = native.mass_stepper(mass, ratio)
+    assert advance is not None
+    for k in range(90):
+        factor = (k + 7.3) / (k + 1)
+        expected *= ratio
+        expected *= factor
+        advance(factor)
+    np.testing.assert_array_equal(mass.view(np.uint64), expected.view(np.uint64))
+assert native.mass_stepper(mass[:-1], mass[1:]) is None
+assert native.mass_stepper(mass[::2], ratio[::2]) is None
+assert native.mass_stepper(mass, ratio[:-1]) is None
+mass.flags.writeable = False
+assert native.mass_stepper(mass, ratio) is None
+
 simulated = simulation.run_simulation(ANALYSIS, iterations=20000, seed=123)
 actual = simulation._summarize(simulated)
-with patch.object(native, "score_summary", return_value=None), \\
+with patch.object(native, "mass_stepper", return_value=None), \\
+     patch.object(native, "score_summary", return_value=None), \\
      patch.object(native, "_load_total_cdf", return_value=None), \\
      patch.object(native, "_load_adaptive_counter", return_value=None), \\
      patch.object(native, "load_counter", return_value=None):
