@@ -1137,7 +1137,11 @@ def run_simulation(
     home_intensity = rng.gamma(intensity_shape, 1.0 / intensity_shape, count)
     away_intensity = rng.gamma(intensity_shape, 1.0 / intensity_shape, count)
 
+    from . import native_stats
+
     samples: Dict[str, np.ndarray] = {}
+    fields = ("shots", "shots_on_target", "goals", "corners", "cards", "fouls", "saves")
+    first = totals = None
 
     for side, tempo, intensity in (
         ("home", home_tempo, home_intensity),
@@ -1189,34 +1193,31 @@ def run_simulation(
             foul_factor,
         )
 
-        samples[f"{side}_shots"] = (shots + current.get("shots", 0)).astype(np.int32)
-        samples[f"{side}_shots_on_target"] = (
-            on_target + current.get("shots_on_target", 0)
-        ).astype(np.int32)
-        samples[f"{side}_goals"] = (
-            goals + current_goals.get(side, 0)
-        ).astype(np.int32)
-        samples[f"{side}_corners"] = (
-            corners + current.get("corners", 0)
-        ).astype(np.int32)
-        samples[f"{side}_cards"] = (cards + current.get("cards", 0)).astype(np.int32)
-        samples[f"{side}_fouls"] = (
-            fouls + current.get("fouls", 0)
-        ).astype(np.int32)
-
+        # Saves belong to the opposing keeper, including the observed offset.
         rival = "away" if side == "home" else "home"
-        observed = current_stats[rival].get("saves", 0)
-        samples[f"{rival}_saves"] = (observed + on_target - goals).astype(np.int32)
+        draws = (shots, on_target, goals, corners, cards, fouls)
+        offsets = (current.get("shots", 0), current.get("shots_on_target", 0),
+                   current_goals.get(side, 0), current.get("corners", 0),
+                   current.get("cards", 0), current.get("fouls", 0),
+                   current_stats[rival].get("saves", 0))
+        rows = native_stats.aggregate(draws, offsets, first)
+        if rows is None:
+            for key, values, offset in zip(fields, draws, offsets):
+                samples[f"{side}_{key}"] = (values + offset).astype(np.int32)
+            samples[f"{rival}_saves"] = (offsets[-1] + on_target - goals).astype(np.int32)
+        else:
+            for key, values in zip(fields, rows):
+                owner = rival if key == "saves" else side
+                samples[f"{owner}_{key}"] = values
+            if side == "home":
+                first = rows
+            elif first is not None:
+                totals = rows[len(fields):]
+        del draws
 
-    samples["total_goals"] = samples["home_goals"] + samples["away_goals"]
-    samples["total_shots"] = samples["home_shots"] + samples["away_shots"]
-    samples["total_shots_on_target"] = (
-        samples["home_shots_on_target"] + samples["away_shots_on_target"]
-    )
-    samples["total_corners"] = samples["home_corners"] + samples["away_corners"]
-    samples["total_cards"] = samples["home_cards"] + samples["away_cards"]
-    samples["total_fouls"] = samples["home_fouls"] + samples["away_fouls"]
-    samples["total_saves"] = samples["home_saves"] + samples["away_saves"]
+    for key in ("goals", "shots", "shots_on_target", "corners", "cards", "fouls", "saves"):
+        samples[f"total_{key}"] = (totals[fields.index(key)] if totals is not None else
+                                   samples[f"home_{key}"] + samples[f"away_{key}"])
 
     elapsed = time.perf_counter() - started
     return SimulationResult(
