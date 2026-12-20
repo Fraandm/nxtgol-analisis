@@ -1,4 +1,6 @@
-//! Histograms without sample-sized allocations. Called through ctypes.
+//! Native distribution and sample kernels called through ctypes.
+mod event_masses;
+
 /// Advance one step of the mass recurrence with two rounded products.
 ///
 /// # Safety

@@ -2,7 +2,7 @@
 
 import numpy as np
 from . import goal_distribution as gd
-from . import native_histogram
+from . import native_histogram, native_masses
 
 CORNER_POWER = 0.7
 CARD_POWER = 0.8
@@ -46,7 +46,9 @@ def masses(mean, r, weights, common, limit):
     else:
         ratio = mean / (mean + r)
         mass = np.exp(-r * np.log1p(mean / r)) * weights
-    advance = native_histogram.mass_stepper(mass, ratio) if mass.size >= 4096 else None
+    result = native_masses.compute(mass, ratio, r, common, limit)
+    if result is not None:
+        return result
     columns = []
     covered = 0.0
     for k in range(2048):
@@ -56,11 +58,8 @@ def masses(mean, r, weights, common, limit):
         if k >= limit and covered >= 1 - 1e-7:
             return np.column_stack(columns)
         factor = (1 if r is None else r + k) / (k + 1)
-        if advance is None:
-            mass *= ratio
-            mass *= factor
-        else:
-            advance(factor)
+        mass *= ratio
+        mass *= factor
     raise ValueError(
         "La distribución no converge dentro del rango de eventos admitido."
     )
