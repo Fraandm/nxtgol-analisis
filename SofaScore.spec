@@ -16,9 +16,15 @@ if Path('sofascore/models/ensemble.json').is_file():
 if shutil.which("rustc"):
     native = Path(workpath) / ("histogram" + (".dll" if sys.platform == "win32" else ".dylib" if sys.platform == "darwin" else ".so"))
     native.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["rustc", "--crate-type=cdylib", "--edition=2021", "-O",
-                    "-C", "panic=abort", "-C", "strip=symbols",
-                    "sofascore/histogram.rs", "-o", str(native)], check=True)
+    if shutil.which("cargo"):
+        target = Path(workpath).resolve().parent / "native-target"
+        subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
+                        "native/Cargo.toml", "--target-dir", str(target)], check=True)
+        library = native.name if sys.platform == "win32" else "lib" + native.name
+        shutil.copyfile(target / "release" / library, native)
+    else:
+        subprocess.run(["rustc", "--crate-type=cdylib", "--edition=2021", "-O",
+                        "sofascore/histogram.rs", "-o", str(native)], check=True)
     binaries.append((str(native.resolve()), 'sofascore'))
 
 # Python 3.15 con GIL guarda la DLL de compatibilidad abi3t fuera de la

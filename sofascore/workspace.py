@@ -1,5 +1,5 @@
 """Operaciones de jornada, almacenamiento local y análisis paralelo acotado."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
 import os
@@ -139,26 +139,36 @@ def save_card(store, mid, value):
 
 
 def batch(service, ids, report, stop):
-    def run(mid):
-        if stop.is_set():
-            return None
-        result = service.simulate(mid, iterations=2000, seed=42)
-        analysis = service.analysis_cached(mid) or {}
-        return result.get("card") or details(analysis, result["summary"])
+    from . import native_batch
 
     items, errors = {}, {}
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="jornada") as pool:
-        futures = {pool.submit(run, mid): mid for mid in ids}
-        for task in as_completed(futures):
-            mid = futures[task]
-            try:
-                result = task.result()
-                if result:
-                    items[mid] = result
-            except Exception as exc:
-                errors[mid] = str(exc)
+    progress = threading.Lock()
+
+    def visit(index):
+        if stop.is_set():
+            return False
+        mid = ids[index]
+        try:
+            result = service.simulate(mid, iterations=2000, seed=42)
+            analysis = service.analysis_cached(mid) or {}
+            card = result.get("card") or details(analysis, result["summary"])
+            error = None
+        except Exception as exc:
+            error = str(exc)
+        with progress:
+            if error is not None:
+                errors[mid] = error
+            elif card:
+                items[mid] = card
             done = len(items)+len(errors)
             report(done,len(ids),f"{done} de {len(ids)} · {len(errors)} errores")
+        return not stop.is_set()
+
+    if ids and not stop.is_set() and not native_batch.dispatch(len(ids), visit):
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="jornada") as pool:
+            for _ in pool.map(visit, range(len(ids))):
+                if stop.is_set():
+                    break
     return dict(items=items,errors=errors,cancelled=stop.is_set())
 
 

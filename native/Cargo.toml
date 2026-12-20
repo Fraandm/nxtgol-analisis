@@ -1,0 +1,20 @@
+[package]
+name = "nxtgol-kernels"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "histogram"
+path = "../sofascore/histogram.rs"
+crate-type = ["cdylib"]
+
+[features]
+default = ["parallel"]
+parallel = ["dep:rayon"]
+
+[dependencies]
+rayon = { version = "1.11", optional = true }
+
+[profile.release]
+strip = "symbols"

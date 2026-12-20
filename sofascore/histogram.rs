@@ -1,6 +1,8 @@
 //! Native distribution and sample kernels called through ctypes.
 mod event_masses;
 mod market_sums;
+#[cfg(feature = "parallel")]
+mod batch;
 mod sample_stats;
 
 /// Advance one step of the mass recurrence with two rounded products.
