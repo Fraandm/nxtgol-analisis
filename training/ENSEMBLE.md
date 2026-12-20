@@ -1,6 +1,21 @@
 # Motor experimental 1X2
 
-El ejecutable necesita únicamente NumPy y `sofascore/models/ensemble.json`. La inferencia usa cinco modelos. El entrenamiento comprueba que la red y CatBoost exportados reproducen sus probabilidades originales con tolerancia absoluta 1e-6. La aplicación conserva la predicción principal anterior.
+El ejecutable necesita únicamente NumPy y `sofascore/models/ensemble.json`. El artefacto instalado usa cinco modelos. Los candidatos nuevos añaden un sexto componente de fuerza relativa. El entrenamiento verifica la exportación de red, CatBoost y regresión logística frente a sus implementaciones originales. La aplicación conserva la predicción principal anterior.
+
+## Fuerza relativa y victorias visitantes
+
+La forma ajustada compara cada resultado con la expectativa Elo según rival y sede (±55 puntos). Usa hasta diez partidos anteriores, da doble peso a la misma condición de local o visitante, limita el margen a tres goles y reduce el peso a la mitad cada 30 días. Cuatro observaciones neutrales moderan las muestras pequeñas. La regresión logística combina las diferencias de forma, goles, tiros, rivales, descanso, Elo y plantilla.
+
+Con las dependencias de entrenamiento, `python -m training.check_strength` compara las dos arquitecturas reentrenadas sin escribir artefactos. Se congelan los Elo al comienzo de cada bloque. Las historias incorporan partidos de días anteriores. Los bloques son retrospectivos, ya usados y sin valor de confirmación independiente.
+
+| Periodo | Modelos | Acierto 1X2 | Aciertos / elecciones visitantes | Precisión visitante | Brier visitante |
+|---|---:|---:|---:|---:|---:|
+| Desarrollo, tres bloques de 2025, 4.333 partidos | 5 | 52,09 % | 619 / 1.276 | 48,51 % | 0,18728 |
+| Desarrollo | 6 | 52,02 % | 622 / 1.276 | 48,75 % | 0,18648 |
+| 07/12/2025 a 07/11/2026, 1.670 partidos | 5 | 54,19 % | 317 / 623 | 50,88 % | 0,18558 |
+| Mismo periodo | 6 | 54,67 % | 313 / 601 | 52,08 % | 0,18493 |
+
+Se probaron varias variantes en desarrollo, con un 80 % de las filas anteriores destinado a entrenamiento y el resto a ajuste por fechas. El último bloque reproduce los cortes del exportador para entrenamiento, ajuste y calibración. Hubo 528 victorias visitantes. La detección bajó del 60,04 % al 59,28 %. Fuerza relativa en solitario logró 55,09 % de acierto global y 291/537 elecciones visitantes correctas. El conjunto no lo superó y no se promovió. Frente al titular experimental también se exige no empeorar precisión, F1 ni Brier de visitante. Estos resultados no comparan contra el motor principal 2.1.2.
 
 ## Ejecución
 
@@ -12,7 +27,7 @@ uv run --no-project --python 3.12 --with catboost --with scikit-learn python -m 
 
 Omitir `--every-days 7` para ejecutar una revisión única. El entrenador procesa los datos locales actualizados, sin iniciar descargas de partidos. El comando de entrenamiento descarga sus dependencias la primera vez. La ejecución dentro de una instalación compilada requiere recompilar tras seleccionar un nuevo artefacto. Para crear una copia experimental separada puede usarse `--output ruta.json`. Conservar su fichero hermano `.validation.json`, que registra la última fecha ya usada para evaluar candidatos.
 
-El primer entrenamiento crea una alternativa de laboratorio. En actualizaciones se reservan al menos 500 partidos posteriores al último corte evaluado. Ningún partido del mismo día aparece en dos particiones. El ajuste de pesos y correcciones por competición se hace en un segundo bloque temporal y la estimación de fiabilidad en un tercero. Solo se reemplaza la alternativa existente con `--promote` cuando aumenta el acierto y bajan tanto Brier como pérdida logarítmica frente al titular experimental y los cinco componentes en la misma reserva. La comparación con el titular usa sus valoraciones Elo congeladas, como en la aplicación. El motor de producción se mantiene separado.
+El primer entrenamiento crea una alternativa de laboratorio. En actualizaciones se reservan al menos 500 partidos posteriores al último corte evaluado. Ningún partido del mismo día aparece en dos particiones. El ajuste de pesos y correcciones por competición se hace en un segundo bloque temporal y la estimación de fiabilidad en un tercero. Solo se reemplaza la alternativa existente con `--promote` cuando aumenta el acierto y bajan tanto Brier como pérdida logarítmica frente al titular experimental y cada componente en la misma reserva. La comparación con el titular usa sus valoraciones Elo congeladas, como en la aplicación. El motor de producción se mantiene separado.
 
 Para registrar una revisión semanal en el Programador de tareas de Windows, ejecutar `./training/register_ensemble_task.ps1 -Day Monday -At 03:00 -Promote`. El disparador usa la hora local del equipo. La tarea valida los archivos locales disponibles.
 
