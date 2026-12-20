@@ -120,6 +120,25 @@ def blend(raw, model, league):
     return p/p.sum()
 
 
+def combine(raw, x, leagues, model):
+    """Shared path for training, live inference and counterfactuals."""
+    if not len(raw):
+        return np.empty((0, 3))
+    if "adaptive" not in model:
+        return np.array([blend(r, model, league) for r, league in zip(raw, leagues)])
+    from . import adaptive, probability_calibration
+    p = adaptive.predict(raw, x, leagues, model)
+    # Keep the same competition-specific base rates as the static specialists.
+    corrections = np.array([model["leagues"].get(str(league), model["global"])["correction"]
+                            for league in leagues])
+    p *= corrections
+    p /= p.sum(axis=1, keepdims=True)
+    if "calibrator" in model:
+        weight = model["calibration_weight"]
+        p = (1-weight)*p + weight*probability_calibration.predict(p, model["calibrator"])
+    return p
+
+
 @lru_cache(maxsize=2)
 def _read(mtime):
     return json.loads(MODEL.read_bytes())
@@ -146,20 +165,24 @@ def sensitivity(vector, model, league, prediction):
     reference[18:] = 0.
     for row, indices in zip(trials, groups.values()):
         row[indices] = reference[indices]
-    diffs = [{"label": label, "delta": (prediction - blend(raw, model, league)).tolist()}
-             for label, raw in zip(groups, components(trials, model))]
+    alternatives = combine(components(trials, model), trials, [league]*len(trials), model)
+    diffs = [{"label": label, "delta": (prediction - alternative).tolist()}
+             for label, alternative in zip(groups, alternatives)]
     return sorted(diffs, key=lambda r: max(map(abs, r["delta"])), reverse=True)
 
 
-def forecast(analysis, summary):
+def forecast(analysis, summary, *, model=None):
     match = analysis.get("match") or {}
     today = day(match.get("start_timestamp") or match.get("start_time"))
     baseline = (summary.get("probabilities") or {}).get("winner") or {}
     empty = dict(winner=baseline, confidence=None, quality=0, agreement=0, models=0,
                  components={}, calibration_n=0, context={}, version="sin cobertura")
-    if not MODEL.is_file() or not today:
+    if not today:
         return empty
-    model = _read(MODEL.stat().st_mtime_ns)
+    if model is None:
+        if not MODEL.is_file():
+            return empty
+        model = _read(MODEL.stat().st_mtime_ns)
     if today <= model["until"]:
         return empty
     league = str((match.get("tournament") or {}).get("id"))
@@ -176,8 +199,8 @@ def forecast(analysis, summary):
     stage = importance(match, analysis.get("standings") or {})
     def predict(lineup):
         x = features(*forms, gap, lineup, stage) + extra
-        raw = components(x, model)[0]
-        return raw, blend(raw, model, league)
+        raw = components(x, model)
+        return raw[0], combine(raw, np.asarray([x]), [league], model)[0]
     lineup = lineup_features(*sides)
     raw, p = predict(lineup)
     impact = {}

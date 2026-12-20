@@ -1,0 +1,140 @@
+import json
+import hashlib
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from datetime import datetime, timezone
+from unittest.mock import Mock, patch
+
+from training import prospective
+from training.train_ensemble import promote_pending
+
+
+class ProspectiveTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.kickoff = int(datetime.fromisoformat(prospective.START)
+                           .replace(tzinfo=timezone.utc).timestamp()) + 3600
+        self.now = self.kickoff - 600
+        self.model = {"adaptive": {"coefficients": [1]}, "calibrator": {"version": 1}}
+        self.artifact = Mock()
+        self.artifact.read_bytes.return_value = json.dumps(self.model).encode()
+        self.assertEqual(prospective.initialize(self.db, self.artifact), self.model)
+        self.source = Mock()
+        self.baseline = Mock()
+        self.winner = {"home": .6, "draw": .2, "away": .2}
+        self.baseline.simulate_match.return_value = {"probabilities": {"winner": self.winner}}
+        self.source.analysis.return_value = {
+            "match": {"id": 1, "status_type": "notstarted", "start_timestamp": self.kickoff}
+        }
+
+    def fixture(self, event=1, kickoff=None, status="notstarted"):
+        return {"id": event, "kickoff": self.kickoff if kickoff is None else kickoff,
+                "status": status, "league": "17"}
+
+    def record(self, now, models=6):
+        with patch.object(prospective.time, "time", return_value=now), \
+                patch.object(prospective.ensemble, "forecast",
+                             return_value={"models": models, "winner": self.winner}):
+            return prospective.record(self.db, self.source, self.baseline,
+                                      self.model, 1, self.kickoff)
+
+    def test_reservation_and_prediction_are_frozen(self):
+        prospective.register(self.db, [self.fixture(), self.fixture(2, self.now),
+                                       self.fixture(3, status="inprogress")], self.now)
+        self.assertTrue(self.record(self.now + 1))
+        original = self.db.execute("SELECT * FROM predictions").fetchone()
+        self.winner.update(home=.2, away=.6)
+        prospective.register(self.db, [self.fixture()], self.now + 2)
+        self.assertFalse(self.record(self.now + 2))
+        self.assertEqual(self.db.execute("SELECT id, registered FROM fixtures").fetchall(),
+                         [(1, self.now)])
+        self.assertEqual(self.db.execute("SELECT * FROM predictions").fetchall(), [original])
+        self.artifact.read_bytes.return_value = json.dumps(dict(self.model, revision=2)).encode()
+        with self.assertRaises(ValueError):
+            prospective.initialize(self.db, self.artifact)
+        self.assertEqual(prospective.initialize(self.db), self.model)
+
+    def test_reprogrammed_and_late_matches_are_excluded(self):
+        prospective.register(self.db, [self.fixture()], self.now)
+        new_kickoff = self.kickoff + 900
+        prospective.register(self.db, [self.fixture(kickoff=new_kickoff)], self.now + 1)
+        self.source.analysis.return_value["match"]["start_timestamp"] = new_kickoff
+        self.assertFalse(self.record(self.now + 1))
+        self.baseline.simulate_match.assert_not_called()
+        self.source.analysis.return_value["match"]["start_timestamp"] = self.kickoff
+        self.assertFalse(self.record(self.kickoff))
+        self.source.result.return_value = (new_kickoff, (2, 1))
+        prospective.verify(self.db, self.source, new_kickoff + 7200)
+        self.assertEqual(self.db.execute("SELECT kickoff FROM fixtures").fetchall(),
+                         [(self.kickoff,)])
+        self.assertEqual(self.db.execute("SELECT * FROM results").fetchall(), [])
+
+    def test_unavailable_candidate_keeps_baseline_without_a_pair(self):
+        prospective.register(self.db, [self.fixture()], self.now)
+        self.assertTrue(self.record(self.now + 1, models=0))
+        self.source.result.return_value = (self.kickoff, (2, 1))
+        prospective.verify(self.db, self.source, self.kickoff + 7200)
+        report = prospective.report(self.db)
+        self.assertEqual((report["baseline"], report["candidate"], report["paired"]), (1, 0, 0))
+        self.assertEqual(report["verified"], 1)
+
+    def test_promotion_requires_matching_incumbent_and_exact_forward_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            active = Path(folder)/"ensemble.json"
+            pending = active.with_suffix(".pending.json")
+            audit = active.with_suffix(".validation.json")
+            active.write_bytes(b'{"old":true}')
+            pending.write_bytes(self.artifact.read_bytes())
+            audit.write_text(json.dumps(dict(
+                passed=True, promoted=False,
+                candidate_sha256=hashlib.sha256(pending.read_bytes()).hexdigest(),
+                incumbent_sha256=hashlib.sha256(active.read_bytes()).hexdigest())))
+            self.assertFalse(promote_pending(active, audit, pending))
+            db = sqlite3.connect(pending.with_suffix(".db"))
+            try:
+                prospective.initialize(db, pending)
+                self.assertFalse(promote_pending(active, audit, pending))
+                prospective.register(db, [
+                    dict(self.fixture(i, self.kickoff+(i//50)*86400), league=str(i % 4))
+                    for i in range(500)], self.now)
+                with db:
+                    db.executemany("INSERT INTO predictions VALUES(?,?,?,?,?)",
+                        [(i, self.now+1, "[0.5,0.3,0.2]", "[0.1,0.1,0.8]", "s") for i in range(500)])
+                    db.executemany("INSERT INTO results VALUES(?,?,?)", [(i, 1, 2) for i in range(500)])
+            finally:
+                db.close()
+            active.write_bytes(b'{"different":true}')
+            self.assertFalse(promote_pending(active, audit, pending))
+            active.write_bytes(b'{"old":true}')
+            self.assertTrue(promote_pending(active, audit, pending))
+            self.assertEqual(active.read_bytes(), self.artifact.read_bytes())
+            self.assertFalse(promote_pending(active, audit, pending))
+
+    def test_cohort_at_threshold_waits_for_all_same_day_results(self):
+        prospective.register(self.db, [self.fixture(event) for event in range(1, 502)], self.now)
+        probabilities = json.dumps([.6, .2, .2])
+        with self.db:
+            self.db.executemany("INSERT INTO predictions VALUES(?,?,?,?,?)", [
+                (event, self.now + 1, probabilities, probabilities if event <= 500 else None, "snapshot")
+                for event in range(1, 502)
+            ])
+            self.db.executemany("INSERT INTO results VALUES(?,?,?)",
+                                [(event, 2, 1) for event in range(1, 500)])
+        report = prospective.report(self.db)
+        self.assertEqual(report["paired"], 499)
+        self.assertFalse(report["passed"])
+        self.assertNotIn("cohort", report)
+        with self.db:
+            self.db.execute("INSERT INTO results VALUES(500,1,1)")
+        report = prospective.report(self.db)
+        self.assertEqual(report["paired"], 500)
+        self.assertTrue(report["waiting_results"])
+        with self.db:
+            self.db.execute("INSERT INTO results VALUES(501,0,1)")
+        report = prospective.report(self.db)
+        self.assertEqual(report["cohort"], 501)
+        self.assertAlmostEqual(report["coverage"], 500 / 501)
+        self.assertFalse(report["passed"])

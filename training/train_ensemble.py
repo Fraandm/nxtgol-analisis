@@ -1,5 +1,6 @@
 """Reentrenamiento temporal, consolidación por jornada y promoción conservadora."""
 import argparse
+import hashlib
 import inspect
 import json
 import tempfile
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sofascore import ensemble as e
+from sofascore import adaptive, ensemble as e, probability_calibration
 from training.away_metrics import report as away_report
 
 ROOT = Path(__file__).resolve().parent
@@ -135,12 +136,13 @@ def specialist(raw, y, parent=None):
 
 
 def predict(model, x, leagues):
-    return np.array([e.blend(r, model, league)
-                     for r, league in zip(e.components(x, model), leagues)])
+    return e.combine(e.components(x, model), x, leagues, model)
 
 
 def metrics(p, y):
     return dict(n=len(y), away=away_report(y, p), accuracy=float(np.mean(p.argmax(axis=1)==y)),
+                draw_bias=float(np.mean(p[:, 1] - (y == 1))),
+                draw_brier=float(np.mean((p[:, 1] - (y == 1))**2)),
                 brier=float(np.mean(np.sum((p-np.eye(3)[y])**2, axis=1))),
                 log_loss=float(-np.log(np.maximum(p[np.arange(len(y)), y], 1e-12)).mean()))
 
@@ -178,14 +180,55 @@ def fit_blend(x, y, leagues, train, tune):
     return model, raw
 
 
+def adapt(model, raw, x, y, leagues, tune, calibration, dates):
+    # Reserve later full days for estimating confidence after probability calibration.
+    days = dates[calibration]
+    split = days[len(days)//2] if len(days) else 0
+    adjust = calibration & (dates < split)
+    confidence = calibration & (dates >= split)
+    model.pop("calibrator", None)
+    model["adaptive"] = adaptive.fit(raw[tune], x[tune], leagues[tune], y[tune], model)
+    mixed = e.combine(raw, x, leagues, model)
+    model["calibrator"] = probability_calibration.fit(mixed[adjust], y[adjust])
+    # A short time window can have atypical outcome frequencies.
+    model["calibration_weight"] = float(adjust.sum() / (adjust.sum() + 2000))
+    return e.combine(raw, x, leagues, model), confidence
+
+
+def promote_pending(destination, report, pending):
+    """Recheck both identities after waiting for the prospective cohort."""
+    if not all(path.is_file() for path in (destination, report, pending)):
+        return False
+    audit = json.loads(report.read_bytes())
+    if not audit.get("passed") or audit.get("promoted"):
+        return False
+    if (audit.get("incumbent_sha256") != hashlib.sha256(destination.read_bytes()).hexdigest()
+            or audit.get("candidate_sha256") != hashlib.sha256(pending.read_bytes()).hexdigest()):
+        return False
+    from training.prospective import approved
+    if not approved(pending, pending.with_suffix(".db")):
+        return False
+    pending.replace(destination)
+    audit["promoted"] = True
+    write_json(report, audit, indent=2)
+    return True
+
+
 def run(folder, destination, promote):
+    report = destination.with_suffix(".validation.json")
+    pending = destination.with_suffix(".pending.json")
+    if promote and promote_pending(destination, report, pending):
+        print("Candidato verificado y promovido al espacio experimental")
+        return
+    if pending.exists():
+        print("Candidato pendiente de evaluación prospectiva", pending)
+        return
     old = json.loads(destination.read_bytes()) if destination.exists() else None
     rows, elo, incumbent_features, last_result_day = load_rows(folder, old)
     if not rows:
         print("Sin partidos válidos para el entrenamiento")
         return
     dates, leagues, x, y = map(np.asarray, zip(*rows))
-    report = destination.with_suffix(".validation.json")
     last = json.loads(report.read_bytes())["until"] if report.exists() else 0
     cutoff = max(last, old["until"] if old else 0)
     test = (dates > cutoff) if cutoff else dates >= dates[int(len(rows)*.85)]
@@ -203,17 +246,19 @@ def run(folder, destination, promote):
     replay, _, _, _ = load_rows(folder, freeze_from=int(dates[test].min()))
     x[test] = np.asarray([row[2] for row in replay])[test]
     model, raw = fit_blend(x, y, leagues, train, tune)
-    probs = predict(model, x, leagues)
+    static = e.combine(raw[test], x[test], leagues[test], model)
+    probs, confidence = adapt(model, raw, x, y, leagues, tune, calibrate, dates)
     bins = defaultdict(lambda: [0, 0])
-    for p, t in zip(probs[calibrate], y[calibrate]):
+    for p, t in zip(probs[confidence], y[confidence]):
         pair = bins[str(int(p.max()*10))]
         pair[0] += int(p.argmax() == t)
         pair[1] += 1
     until = int(dates.max())
     model.update(confidence=bins, ratings=elo, until=last_result_day,
-                 strength_v2=True, version="ensemble-strength-"+date.fromordinal(until).isoformat())
+                 strength_v2=True, version="ensemble-adaptive-"+date.fromordinal(until).isoformat())
     candidate = metrics(probs[test], y[test])
     refs = {name: metrics(raw[test, i], y[test]) for i, name in enumerate(e.model_names(model))}
+    refs["static"] = metrics(static, y[test])
     if old:
         refs["incumbent"] = metrics(predict(old, np.asarray(incumbent_features)[test], leagues[test]), y[test])
     passed = all(beats(candidate, reference) for reference in refs.values())
@@ -222,12 +267,17 @@ def run(folder, destination, promote):
         passed = (passed and away["precision"] >= previous["precision"]
                   and away["f1"] >= previous["f1"] and away["brier"] <= previous["brier"])
     audit = dict(until=until, first_test=date.fromordinal(int(dates[test].min())).isoformat(),
+                 calibration_n=int(calibrate.sum()-confidence.sum()), confidence_n=int(confidence.sum()),
                  candidate=candidate, references=refs, passed=passed, counts=[int(s.sum()) for s in (train,tune,calibrate,test)],
                  leagues=len(model["leagues"]), weights=model["global"]["weights"])
     # The experimental slot is separate from the primary production forecast.
-    if not old or (promote and passed):
+    if not old:
         write_json(destination, model, separators=(",", ":"))
-    audit["promoted"] = bool(old and promote and passed)
+    elif passed:
+        write_json(pending, model, separators=(",", ":"))
+        audit["incumbent_sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+        audit["candidate_sha256"] = hashlib.sha256(pending.read_bytes()).hexdigest()
+    audit["promoted"] = False
     write_json(report, audit, indent=2)
     print(json.dumps(audit, indent=2))
 

@@ -1,0 +1,224 @@
+"""Append-only prospective comparison against the published NxtGol baseline."""
+import argparse
+import hashlib
+import json
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+
+from sofascore import ensemble
+from sofascore.exceptions import NetworkError, NotFoundError
+from sofascore.paired_metrics import _probabilities
+from training.prospective_source import Source
+from training.reference_212 import REF, reference
+from training.train_ensemble import metrics, beats
+
+
+START = "2026-12-22"
+DATABASE = Path(__file__).with_name("data") / "prospective_adaptive.db"
+
+
+def inference_digest():
+    root = Path(ensemble.__file__).parent
+    names = ("ensemble", "relative_strength", "adaptive", "probability_calibration",
+             "form", "normalize")
+    return hashlib.sha256(b"".join((root / (name+".py")).read_bytes().replace(b"\r\n", b"\n")
+                                   for name in names)).hexdigest()
+
+
+def initialize(db, artifact=None):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS protocol (id INTEGER PRIMARY KEY CHECK(id=1),
+            digest TEXT, baseline TEXT, model BLOB, created REAL);
+        CREATE TABLE IF NOT EXISTS fixtures (id INTEGER PRIMARY KEY, kickoff INTEGER,
+            league TEXT, registered REAL, CHECK(registered < kickoff));
+        CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY, created REAL,
+            base TEXT, candidate TEXT, snapshot TEXT);
+        CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY, home INTEGER, away INTEGER);
+        CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT);
+    """)
+    if artifact is not None:
+        content = artifact.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        model = json.loads(content)
+        if not model.get("adaptive") or not model.get("calibrator"):
+            raise ValueError("Se requiere el modelo adaptativo completo")
+        with db:
+            db.execute("INSERT OR IGNORE INTO protocol VALUES(1,?,?,?,?)",
+                       (digest, REF, content, time.time()))
+    row = db.execute("SELECT digest,baseline,model FROM protocol").fetchone()
+    if row is None:
+        raise ValueError("Inicializa la reserva con --model")
+    if (row[1] != REF or row[0] != hashlib.sha256(row[2]).hexdigest()
+            or (artifact is not None and digest != row[0])):
+        raise ValueError("La reserva pertenece a otro modelo")
+    with db:
+        db.execute("INSERT OR IGNORE INTO runtime VALUES(1,?)", (inference_digest(),))
+    return json.loads(row[2])
+
+
+def approved(candidate, database=DATABASE):
+    """Only the exact evaluated artifact can use this prospective result."""
+    if not database.is_file() or not candidate.is_file():
+        return False
+    digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+    with closing(sqlite3.connect(database.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        protocol = db.execute("SELECT digest,baseline,model FROM protocol").fetchone()
+        if (not protocol or protocol[0] != digest or protocol[1] != REF
+                or hashlib.sha256(protocol[2]).hexdigest() != digest):
+            return False
+        if db.execute("SELECT digest FROM runtime").fetchone() != (inference_digest(),):
+            return False
+        return report(db)["passed"]
+
+
+def register(db, fixtures, now):
+    with db:
+        for match in fixtures:
+            kickoff = match["kickoff"]
+            if match["status"] != "notstarted" or kickoff <= now:
+                continue
+            if datetime.fromtimestamp(kickoff, timezone.utc).date().isoformat() < START:
+                continue
+            db.execute("INSERT OR IGNORE INTO fixtures VALUES(?,?,?,?)",
+                       (match["id"], kickoff, match["league"], now))
+
+
+def vector(winner):
+    p = _probabilities([winner.get(label) for label in ensemble.LABELS])
+    if p is None:
+        raise ValueError("Probabilidades inválidas")
+    return json.dumps(p)
+
+
+def record(db, source, baseline, model, event, kickoff):
+    analysis = source.analysis(event)
+    match = analysis["match"]
+    if (match.get("id") != event or match.get("status_type") != "notstarted"
+            or match.get("start_timestamp") != kickoff or analysis.get("actual")):
+        return False
+    snapshot = hashlib.sha256(json.dumps(analysis, sort_keys=True).encode()).hexdigest()
+    summary = baseline.simulate_match(analysis, iterations=50000, seed=42)
+    base = vector(summary["probabilities"]["winner"])
+    prediction = ensemble.forecast(analysis, summary, model=model)
+    candidate = vector(prediction["winner"]) if prediction["models"] else None
+    created = time.time()
+    if created >= kickoff:
+        return False
+    with db:
+        changed = db.execute("""
+            INSERT OR IGNORE INTO predictions SELECT id,?,?,?,? FROM fixtures
+            WHERE id=? AND kickoff=? AND registered<=? AND kickoff>?
+        """, (created, base, candidate, snapshot, event, kickoff, created, created))
+    return changed.rowcount == 1
+
+
+def verify(db, source, now):
+    for event, kickoff in db.execute("""
+        SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN results r ON r.id=f.id
+        WHERE r.id IS NULL AND f.kickoff < ? ORDER BY f.kickoff,f.id
+    """, (now-5400,)).fetchall():
+        try:
+            result = source.result(event)
+        except (NetworkError, NotFoundError):
+            continue
+        if result and result[0] == kickoff:
+            with db:
+                db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?)", (event, *result[1]))
+
+
+def report(db):
+    rows = db.execute("""
+        SELECT f.id,f.kickoff,p.base,p.candidate,r.home,r.away
+        FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
+        AND p.created>=f.registered AND p.created<f.kickoff
+        LEFT JOIN results r ON r.id=f.id ORDER BY f.kickoff,f.id
+    """).fetchall()
+    scored = [r for r in rows if r[2] and r[4] is not None]
+    pairs = [r for r in scored if r[3]]
+    result = dict(registered=len(rows), baseline=sum(bool(r[2]) for r in rows),
+                  candidate=sum(bool(r[3]) for r in rows), verified=len(scored),
+                  paired=len(pairs), minimum=500, passed=False)
+    if len(pairs) < 500:
+        return result
+    # Close at the first qualifying UTC day, including every fixture on that day.
+    end = pairs[499][1] // 86400
+    cohort = [r for r in rows if r[1] // 86400 <= end]
+    if any(r[4] is None for r in cohort):
+        result["waiting_results"] = True
+        return result
+    common = [r for r in cohort if r[2] and r[3]]
+    y = np.array([0 if h > a else 1 if h == a else 2 for *_, h, a in common])
+    base, candidate = [metrics(np.array([json.loads(r[i]) for r in common]), y) for i in (2, 3)]
+    # With no experimental coverage the application retains the base prediction.
+    # Report that operational comparison separately, never as additional pairs.
+    covered = [r for r in cohort if r[2]]
+    all_y = np.array([0 if h > a else 1 if h == a else 2 for *_, h, a in covered])
+    full_base = metrics(np.array([json.loads(r[2]) for r in covered]), all_y)
+    deployed = metrics(np.array([json.loads(r[3] or r[2]) for r in covered]), all_y)
+    days = len({r[1] // 86400 for r in common})
+    leagues = db.execute("""SELECT COUNT(DISTINCT league) FROM fixtures
+        JOIN predictions USING(id) WHERE kickoff < ? AND candidate IS NOT NULL""",
+        ((end + 1) * 86400,)).fetchone()[0]
+    complete = len(covered) == len(cohort)
+    result.update(cohort=len(cohort), coverage=len(common)/len(cohort),
+                  days=days, leagues=leagues,
+                  operational=dict(reference=full_base, with_fallback=deployed,
+                                   fallback=len(covered)-len(common)),
+                  reference=base, experimental=candidate,
+                  passed=complete and days >= 10 and leagues >= 2
+                  and beats(candidate, base) and beats(deployed, full_base)
+                  and candidate["away"]["precision"] >= base["away"]["precision"]
+                  and candidate["away"]["f1"] >= base["away"]["f1"]
+                  and candidate["away"]["brier"] <= base["away"]["brier"]
+                  and candidate["draw_brier"] <= base["draw_brier"])
+    return result
+
+
+def cycle(db, source, model, limit):
+    if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
+        raise ValueError("Cambió el código de inferencia de la reserva")
+    if "cohort" in report(db):
+        return
+    now = datetime.now(timezone.utc)
+    verify(db, source, time.time())
+    if report(db)["paired"] >= 500:
+        return
+    for offset in range(4):
+        day = (now + timedelta(days=offset)).date().isoformat()
+        if day >= START:
+            register(db, source.schedule(day), time.time())
+    pending = db.execute("""
+        SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
+        WHERE p.id IS NULL AND f.kickoff > ? ORDER BY f.kickoff,f.id LIMIT ?
+    """, (time.time(), limit)).fetchall()
+    if pending:
+        with reference() as baseline:
+            for event, kickoff in pending:
+                if kickoff > time.time():
+                    try:
+                        saved = record(db, source, baseline, model, event, kickoff)
+                    except (NetworkError, NotFoundError, ValueError) as exc:
+                        print(event, type(exc).__name__, flush=True)
+                        continue
+                    print(event, "registrado" if saved else "excluido", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--database", type=Path, default=DATABASE)
+    parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--limit", type=int, default=10)
+    args = parser.parse_args()
+    if args.limit <= 0:
+        parser.error("--limit debe ser positivo")
+    with closing(sqlite3.connect(args.database)) as db:
+        model = initialize(db, args.model)
+        if args.capture:
+            cycle(db, Source(), model, args.limit)
+        print(json.dumps(report(db), indent=2))
