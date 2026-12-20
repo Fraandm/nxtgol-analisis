@@ -23,7 +23,7 @@ import numpy as np
 import sys
 from unittest.mock import patch
 from sofascore import native_histogram as native
-from sofascore import simulation
+from sofascore import simulation, native_masses, native_stats, count_distribution as cd
 from sofascore.simulation import _adaptive_histogram, _histogram, _histogram_limit
 from tests.test_simulation import ANALYSIS
 native.__file__ = sys.argv[1]
@@ -79,9 +79,52 @@ assert native.mass_stepper(mass, ratio[:-1]) is None
 mass.flags.writeable = False
 assert native.mass_stepper(mass, ratio) is None
 
+# Compare the whole event loop to a separate NumPy run, including the
+# pairwise reduction boundaries and the rounding-sensitive stopping rule.
+for width in (1, 7, 8, 24, 127, 128, 129, 192, 1536, 8192):
+    for r in (None, 3.7):
+        mean = rng.uniform(.1, 4., (4, width))
+        weights = np.full(width, 1 / width)
+        common = np.array([.1, .35, .25, .3])
+        args = mean, r, weights, common, 6
+        with patch.object(native_masses, "compute", return_value=None):
+            reference = cd.masses(*args)
+        ratio = mean if r is None else mean / (mean + r)
+        initial = (np.exp(-mean) if r is None else np.exp(-r * np.log1p(mean/r))) * weights
+        saved = initial.copy()
+        result = native_masses.compute(initial, ratio, r, common, 6)
+        assert result is not None
+        np.testing.assert_array_equal(result.view(np.uint64), reference.view(np.uint64))
+        np.testing.assert_array_equal(initial, saved)
+assert native_masses.compute(np.array([[1-1e-7]]), np.zeros((1,1)), None, np.ones(1), 0) is None
+assert native_masses.compute(initial, ratio[:, ::-1], r, common, 6) is None
+
+draws = tuple(np.array([0, 2**31, -1, 7], dtype=np.int64) for _ in range(6))
+offsets = (1,2,3,4,5,6,7)
+first = native_stats.aggregate(draws, offsets)
+assert first is not None and first.shape == (7,4)
+second = native_stats.aggregate(draws, offsets, first)
+np.testing.assert_array_equal(second[7:], first + first)
+assert native_stats.aggregate(draws, offsets, first[:, ::-1]) is None
+assert native_stats.aggregate(draws[:-1] + (draws[0].astype(np.int32),), offsets) is None
+
+for actual in (None, dict(status="live", minute=60, score="2-1",
+                          home=dict(shots=7, shots_on_target=3, saves=4, cards=1),
+                          away=dict(shots=9, shots_on_target=5, saves=1, corners=3))):
+    analysis = dict(ANALYSIS, actual=actual)
+    fast = simulation.run_simulation(analysis, iterations=50000, seed=84)
+    with patch.object(native_stats, "aggregate", return_value=None):
+        slow = simulation.run_simulation(analysis, iterations=50000, seed=84)
+    assert list(fast.samples) == list(slow.samples) and len(fast.samples) == 21
+    for key, values in fast.samples.items():
+        assert values.dtype == np.int32
+        np.testing.assert_array_equal(values, slow.samples[key])
+    assert np.shares_memory(fast.samples["away_goals"].base, fast.samples["total_goals"])
+
 simulated = simulation.run_simulation(ANALYSIS, iterations=20000, seed=123)
 actual = simulation._summarize(simulated)
-with patch.object(native, "mass_stepper", return_value=None), \\
+with patch.object(native_masses, "compute", return_value=None), \\
+     patch.object(native, "mass_stepper", return_value=None), \\
      patch.object(native, "score_summary", return_value=None), \\
      patch.object(native, "_load_total_cdf", return_value=None), \\
      patch.object(native, "_load_adaptive_counter", return_value=None), \\
