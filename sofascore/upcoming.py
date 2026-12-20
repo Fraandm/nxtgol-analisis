@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Optional
 
 from . import endpoints, normalize, regions
 from .exceptions import NotFoundError, SofaScoreError

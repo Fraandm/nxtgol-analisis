@@ -29,7 +29,7 @@ import zipfile
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
@@ -109,10 +109,6 @@ MODEL_TARGETS = (
     ("home_fouls", "Faltas local"),
     ("away_fouls", "Faltas visitante"),
 )
-
-
-def _plural(count: int, singular: str, plural: str) -> str:
-    return f"{count} {singular if count == 1 else plural}"
 
 
 def top_league_index(match: Dict[str, Any]) -> Optional[int]:

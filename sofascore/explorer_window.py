@@ -6,7 +6,7 @@ import csv
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Any, Dict, List
+from typing import Any
 
 from .storage import HistoryStore
 
