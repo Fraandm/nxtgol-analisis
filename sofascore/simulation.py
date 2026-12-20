@@ -1244,7 +1244,13 @@ def _histogram_limit(
     array = np.asarray(values)
     if array.size == 0:
         return minimum
-    limit = max(float(minimum), math.ceil(float(np.percentile(array, 99.5))))
+    return _bounded_histogram_limit(float(np.percentile(array, 99.5)), minimum, maximum, step)
+
+
+def _bounded_histogram_limit(
+    percentile: float, minimum: int, maximum: int, step: int,
+) -> int:
+    limit = max(float(minimum), math.ceil(percentile))
     if step > 1:
         limit = math.ceil(limit / step) * step
     return int(min(maximum, limit))
@@ -1255,15 +1261,43 @@ def _histogram(
     max_value: int,
     step: int = 1,
 ) -> Dict[str, Any]:
-    array = np.asarray(values, dtype=np.int64)
     from .native_histogram import count
 
+    array = np.asarray(values)
+    needs_conversion = array.dtype != np.int64
+    if needs_conversion:
+        array = array.astype(np.int64)
     bins = max_value // step + 1
     counts = count(array, bins, step)
     if counts is None:
-        clipped = np.clip(array, 0, max_value)
-        indices = np.minimum((clipped // step).astype(np.int64), bins - 1)
+        indices = array if needs_conversion else array.copy()
+        np.clip(indices, 0, max_value, out=indices)
+        indices //= step
         counts = np.bincount(indices, minlength=bins)[:bins]
+    return _format_histogram(counts, len(array), max_value, step)
+
+
+def _adaptive_histogram(
+    values: np.ndarray, minimum: int, maximum: int, step: int = 1,
+) -> Dict[str, Any]:
+    from .native_histogram import adaptive_count
+
+    native = adaptive_count(values, maximum // step + 1, step)
+    if native is None:
+        limit = _histogram_limit(values, minimum, maximum, step)
+        return _histogram(values, limit, step)
+
+    percentile, counts = native
+    limit = _bounded_histogram_limit(percentile, minimum, maximum, step)
+    overflow = limit // step
+    counts[overflow] = counts[overflow:].sum()
+    return _format_histogram(counts[:overflow + 1], len(values), limit, step)
+
+
+def _format_histogram(
+    counts: np.ndarray, length: int, max_value: int, step: int,
+) -> Dict[str, Any]:
+    bins = len(counts)
     labels: List[str] = []
     for index in range(bins):
         low = index * step
@@ -1273,7 +1307,7 @@ def _histogram(
             labels.append(str(low))
         else:
             labels.append(f"{low}-{low + step - 1}")
-    total = max(1, len(array))
+    total = max(1, length)
     overflow_percent = round(float(counts[-1]) / total * 100.0, 2) if counts.size else 0.0
     return {
         "labels": labels,
@@ -1461,47 +1495,15 @@ def _summarize(result: SimulationResult) -> Dict[str, Any]:
             values["mean"] = means[source]
 
     histograms = {
-        "goals": _histogram(
-            samples["total_goals"],
-            _histogram_limit(samples["total_goals"], 8, 16),
-        ),
-        "goals_home": _histogram(
-            samples["home_goals"],
-            _histogram_limit(samples["home_goals"], 6, 12),
-        ),
-        "goals_away": _histogram(
-            samples["away_goals"],
-            _histogram_limit(samples["away_goals"], 6, 12),
-        ),
-        "corners": _histogram(
-            samples["total_corners"],
-            _histogram_limit(samples["total_corners"], 20, 60),
-        ),
-        "cards": _histogram(
-            samples["total_cards"],
-            _histogram_limit(samples["total_cards"], 10, 30),
-        ),
-        "shots": _histogram(
-            samples["total_shots"],
-            _histogram_limit(samples["total_shots"], 34, 80, step=2),
-            step=2,
-        ),
-        "shots_on_target": _histogram(
-            samples["total_shots_on_target"],
-            _histogram_limit(
-                samples["total_shots_on_target"], 16, 40, step=2
-            ),
-            step=2,
-        ),
-        "fouls": _histogram(
-            samples["total_fouls"],
-            _histogram_limit(samples["total_fouls"], 30, 80, step=2),
-            step=2,
-        ),
-        "saves": _histogram(
-            samples["total_saves"],
-            _histogram_limit(samples["total_saves"], 12, 30),
-        ),
+        "goals": _adaptive_histogram(samples["total_goals"], 8, 16),
+        "goals_home": _adaptive_histogram(samples["home_goals"], 6, 12),
+        "goals_away": _adaptive_histogram(samples["away_goals"], 6, 12),
+        "corners": _adaptive_histogram(samples["total_corners"], 20, 60),
+        "cards": _adaptive_histogram(samples["total_cards"], 10, 30),
+        "shots": _adaptive_histogram(samples["total_shots"], 34, 80, step=2),
+        "shots_on_target": _adaptive_histogram(samples["total_shots_on_target"], 16, 40, step=2),
+        "fouls": _adaptive_histogram(samples["total_fouls"], 30, 80, step=2),
+        "saves": _adaptive_histogram(samples["total_saves"], 12, 30),
     }
 
     expected_team = {

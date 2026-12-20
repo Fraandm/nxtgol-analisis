@@ -1,5 +1,6 @@
 """Biblioteca opcional junto al paquete. No buscar DLL en el directorio actual."""
 import ctypes
+import math
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -11,10 +12,18 @@ LIBRARY = "histogram" + (".dll" if sys.platform == "win32" else ".dylib" if sys.
 
 
 @lru_cache(maxsize=1)
+def _load_library():
+    try:
+        return ctypes.CDLL(str(Path(__file__).resolve().with_name(LIBRARY)))
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=1)
 def load_counter():
     try:
-        fn = ctypes.CDLL(str(Path(__file__).resolve().with_name(LIBRARY))).count_histogram
-    except (OSError, AttributeError):
+        fn = _load_library().count_histogram
+    except AttributeError:
         return None
     fn.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t)
     fn.restype = ctypes.c_bool
@@ -32,3 +41,41 @@ def count(array, bins, step):
     if counter(array.ctypes.data, array.size, step, counts.ctypes.data, bins):
         return counts
     return None
+
+
+@lru_cache(maxsize=1)
+def _load_adaptive_counter():
+    try:
+        fn = _load_library().adaptive_histogram_i32
+    except AttributeError:
+        return None
+    fn.argtypes = (
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+        ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
+    )
+    fn.restype = ctypes.c_bool
+    return fn
+
+
+def adaptive_count(array, bins, step):
+    if (array.ndim != 1 or array.dtype != np.int32 or not array.flags.c_contiguous
+            or not array.flags.aligned or not array.size or not 0 < step < 2**31
+            or bins < 1):
+        return None
+    counter = _load_adaptive_counter()
+    if counter is None:
+        return None
+    counts = np.zeros(bins, dtype=np.int64)
+    bracket = (ctypes.c_int32 * 2)()
+    rank = (array.size - 1) * 0.995
+    lower_rank = math.floor(rank)
+    if not counter(array.ctypes.data, array.size, lower_rank, math.ceil(rank), step,
+                   counts.ctypes.data, bins, ctypes.addressof(bracket)):
+        return None
+    lower, upper = bracket
+    fraction = rank - lower_rank
+    # NumPy interpolates from the nearer endpoint for numerical stability.
+    delta = upper - lower
+    percentile = (lower + delta * fraction if fraction < 0.5
+                  else upper - delta * (1 - fraction))
+    return percentile, counts
