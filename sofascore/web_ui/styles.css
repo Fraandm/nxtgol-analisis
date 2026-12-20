@@ -1198,6 +1198,24 @@ svg {
   transition: background 150ms, color 150ms, box-shadow 150ms;
 }
 
+.status-total {
+  min-width: 2ch;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.3;
+}
+
+#filterbar { flex-wrap: wrap; }
+#statusChips { max-width: 100%; overflow-x: auto; }
+#statusChips .chip { height: 32px; padding-inline: 8px; }
+#statusChips .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#matchesCount { min-width: 0; max-width: 25ch; overflow: hidden; text-overflow: ellipsis; }
+#matchList .match-row { scroll-margin-block: 40px 8px; }
+#matchList .match-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
 .chip svg {
   width: 13px;
   height: 13px;

@@ -1225,6 +1225,7 @@ async function loadDay({ refresh = false } = {}) {
 }
 
 function renderMatchesSkeleton() {
+  $$("#statusChips .status-total").forEach(badge => badge.remove());
   const list = $("#matchList");
   if (!list) return;
   const row = `
@@ -1256,7 +1257,7 @@ function renderMatchesError(message) {
 /* --------------------------------------------------------------------------
    Lista de partidos
    -------------------------------------------------------------------------- */
-function filteredMatches() {
+function matchScope() {
   let matches = state.matches.slice();
   if (state.league === "top5") {
     matches = matches.filter((match) => match.section === "top");
@@ -1272,19 +1273,11 @@ function filteredMatches() {
       (match) => String(match.league_id) === String(id),
     );
   }
-  if (state.status === "favorites") {
-    matches = matches.filter((match) => teamMatchesFavorite(match));
-  } else if (state.status === "live") {
-    matches = matches.filter(isLive);
-  } else if (state.status === "upcoming") {
-    matches = matches.filter(isUpcoming);
-  } else if (state.status === "finished") {
-    matches = matches.filter(isFinished);
-  }
   const query = normalizeText(state.query);
   if (query) {
-    matches = matches.filter((match) =>
-      normalizeText(
+    const words = query.split(" ");
+    matches = matches.filter((match) => {
+      const text = normalizeText(
         [
           match.home_team?.name,
           match.home_team?.short_name,
@@ -1294,10 +1287,43 @@ function filteredMatches() {
           match.tournament?.category,
           scoreShort(match),
         ].join(" "),
-      ).includes(query),
-    );
+      );
+      return words.every(word => text.includes(word));
+    });
   }
   return matches;
+}
+
+function filteredMatches() {
+  const scope = matchScope();
+  const groups = { all: scope, live: [], finished: [], upcoming: [], favorites: [] };
+  for (const match of scope) {
+    groups[isLive(match) ? "live" : isFinished(match) ? "finished" : "upcoming"].push(match);
+    if (teamMatchesFavorite(match)) groups.favorites.push(match);
+  }
+  for (const chip of $$("#statusChips .chip")) {
+    let badge = chip.querySelector(".status-total");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "status-total";
+      chip.append(badge);
+    }
+    badge.textContent = groups[chip.dataset.status].length;
+  }
+  return groups[state.status] || scope;
+}
+
+function applyMatchFilters() {
+  state.listScroll = 0;
+  $("#matchList").scrollTop = 0;
+  renderMatches();
+}
+
+function resetMatchFilters() {
+  state.status = state.league = "all";
+  state.query = $("#matchSearch").value = "";
+  $("#leagueSelect").value = "all";
+  applyMatchFilters();
 }
 
 function groupedMatches(matches) {
@@ -1394,7 +1420,6 @@ function renderMatches() {
   const grouped = groupedMatches(matches);
   const liveCount = allLiveMatches().length;
   const dateLiveCount = state.matches.filter(isLive).length;
-  const favoritesCount = state.matches.filter((match) => teamMatchesFavorite(match)).length;
 
   $("#navMatchCount").textContent = state.matches.length ? String(state.matches.length) : "—";
   const navMatches = document.querySelector('.nav-item[data-view="matches"]');
@@ -1445,6 +1470,7 @@ function renderMatches() {
     count.textContent = bits.length
       ? `${matches.length} de ${total} partidos · ${bits.join(" · ")}`
       : `${total} partido${total === 1 ? "" : "s"}`;
+    count.title = count.textContent;
   }
   const listTitle = $("#listTitle");
   if (listTitle) {
@@ -1486,11 +1512,14 @@ function renderMatches() {
   const empty = $("#listEmpty");
   if (empty) {
     empty.hidden = matches.length > 0 || state.loadingDay || state.loadingRest;
-    if (matches.length === 0 && state.matches.length > 0) {
+    const filteredOut = matches.length === 0 && state.matches.length > 0;
+    $("#emptyClearButton").hidden = !filteredOut;
+    $("#emptyTodayButton").hidden = filteredOut;
+    if (filteredOut) {
       const title = empty.querySelector("h2");
       const text = empty.querySelector("p");
       if (title) title.textContent = "Sin resultados con estos filtros";
-      if (text) text.textContent = "Pulsa Esc o cambia la liga, el estado o la búsqueda.";
+      if (text) text.textContent = "Pulsa Esc para ver la jornada completa sin cambiar de fecha.";
     } else {
       const title = empty.querySelector("h2");
       const text = empty.querySelector("p");
@@ -3874,20 +3903,23 @@ function bindEvents() {
   });
   $("#leagueSelect")?.addEventListener("change", (event) => {
     state.league = event.target.value;
-    renderMatches();
+    applyMatchFilters();
+  });
+  $("#emptyClearButton")?.addEventListener("click", () => {
+    resetMatchFilters();
+    $("#matchSearch").focus();
   });
   $$("#statusChips .chip").forEach((button) => {
     button.addEventListener("click", () => {
       state.status = button.dataset.status;
-      $$("#statusChips .chip").forEach((chip) => chip.classList.toggle("is-active", chip === button));
-      renderMatches();
+      applyMatchFilters();
     });
   });
   $("#matchSearch")?.addEventListener(
     "input",
     debounce((event) => {
       state.query = event.target.value;
-      renderMatches();
+      applyMatchFilters();
     }, 140),
   );
   $("#refreshButton")?.addEventListener("click", () => {
@@ -3921,10 +3953,18 @@ function bindEvents() {
     if (row) selectMatch(Number(row.dataset.matchId));
   });
   $("#matchList")?.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
     if (event.target.closest("[data-fav-team]")) return;
     const row = event.target.closest(".match-row");
     if (!row) return;
+    if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+      const rows = Array.from(event.currentTarget.querySelectorAll(".match-row"));
+      const index = rows.indexOf(row);
+      const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 };
+      event.preventDefault();
+      rows[next[event.key]]?.focus();
+      return;
+    }
+    if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     selectMatch(Number(row.dataset.matchId));
   });
@@ -4091,13 +4131,7 @@ function bindEvents() {
         return;
       }
       if (state.status !== "all" || state.query || state.league !== "all") {
-        state.status = "all";
-        state.query = "";
-        state.league = "all";
-        $("#matchSearch").value = "";
-        $("#leagueSelect").value = "all";
-        $$("#statusChips .chip").forEach((chip) => chip.classList.toggle("is-active", chip.dataset.status === "all"));
-        renderMatches();
+        resetMatchFilters();
       }
       return;
     }
