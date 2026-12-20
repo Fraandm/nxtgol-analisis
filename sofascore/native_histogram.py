@@ -1,6 +1,7 @@
 """Biblioteca opcional junto al paquete. No buscar DLL en el directorio actual."""
 import ctypes
 import math
+import operator
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -65,6 +66,42 @@ def total_cdf(joint):
     totals = np.zeros(rows + cols - 1, dtype=np.float64)
     if calculate(joint.ctypes.data, rows, cols, totals.ctypes.data):
         return totals
+    return None
+
+
+@lru_cache(maxsize=1)
+def _load_score_summary():
+    try:
+        fn = _load_library().score_summary
+    except AttributeError:
+        return None
+    fn.argtypes = (
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+        ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+    )
+    fn.restype = ctypes.c_bool
+    return fn
+
+
+def score_summary(joint, home, away):
+    if (not isinstance(joint, np.ndarray) or joint.ndim != 2 or not joint.size or joint.dtype != np.float64
+            or not joint.flags.c_contiguous or not joint.flags.aligned):
+        return None
+    try:
+        home, away = operator.index(home), operator.index(away)
+    except TypeError:
+        return None
+    if home < 0 or away < 0:
+        return None
+    calculate = _load_score_summary()
+    if calculate is None:
+        return None
+    rows, cols = joint.shape
+    matrix = np.zeros((7, 7), dtype=np.float64)
+    indices = np.zeros(min(joint.size, 8), dtype=np.uintp)
+    if calculate(joint.ctypes.data, rows, cols, min(home, 6), min(away, 6),
+                 matrix.ctypes.data, indices.ctypes.data):
+        return matrix, indices
     return None
 
 

@@ -2,6 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
+from . import native_histogram
 
 TEMPO = 8.0
 TARGET_CONCENTRATION = 22.0
@@ -114,11 +115,16 @@ def markets(joint, current, lines):
         over = round(float(joint[h+a > line].sum()), 4)
         over_under[str(line)] = dict(line=line, over=over, under=round(1-over, 4))
     limit = 6
-    matrix = np.zeros((limit+1, limit+1))
-    np.add.at(matrix, (np.minimum(h, limit), np.minimum(a, limit)), joint)
+    summary = native_histogram.score_summary(joint, current["home"], current["away"])
+    if summary is None:
+        matrix = np.zeros((limit+1, limit+1))
+        np.add.at(matrix, (np.minimum(h, limit), np.minimum(a, limit)), joint)
+        indices = np.argsort(-joint.ravel(), kind="stable")[:8]
+    else:
+        matrix, indices = summary
     scores = []
-    for index in np.argsort(-joint.ravel(), kind="stable")[:8]:
-        i, j = np.unravel_index(index, joint.shape)
+    for index in indices:
+        i, j = divmod(int(index), joint.shape[1])
         home, away = int(h[i, 0]), int(a[0, j])
         scores.append(dict(score=f"{home}-{away}", home=home, away=away,
                            probability=round(float(joint[i, j]), 5)))

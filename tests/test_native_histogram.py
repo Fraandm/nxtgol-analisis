@@ -63,7 +63,8 @@ for values in [
 
 simulated = simulation.run_simulation(ANALYSIS, iterations=20000, seed=123)
 actual = simulation._summarize(simulated)
-with patch.object(native, "_load_total_cdf", return_value=None), \\
+with patch.object(native, "score_summary", return_value=None), \\
+     patch.object(native, "_load_total_cdf", return_value=None), \\
      patch.object(native, "_load_adaptive_counter", return_value=None), \\
      patch.object(native, "load_counter", return_value=None):
     expected = simulation._summarize(simulated)

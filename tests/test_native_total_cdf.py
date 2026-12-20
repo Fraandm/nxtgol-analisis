@@ -1,4 +1,4 @@
-"""Comprueba la CDF nativa de totales y su contrato de entrada."""
+"""Paridad de distribuciones acumuladas y marcadores con la ruta NumPy."""
 import shutil
 import subprocess
 import sys
@@ -14,6 +14,13 @@ from sofascore.native_histogram import LIBRARY
 
 
 class TotalCDFFallbackTests(unittest.TestCase):
+    def test_older_library_without_scores(self):
+        clear = native_histogram._load_score_summary.cache_clear
+        clear()
+        self.addCleanup(clear)
+        with patch.object(native_histogram, "_load_library", return_value=object()):
+            self.assertIsNone(native_histogram.score_summary(np.ones((1, 1)), 0, 0))
+
     def test_missing_or_older_library(self):
         joint = np.random.default_rng(42).random((43, 38))
         i, j = np.indices(joint.shape)
@@ -54,4 +61,27 @@ for invalid in [None, [], np.array(1.0), np.ones(4), np.ones((2, 2, 2)),
                 np.asfortranarray(np.ones((3, 4))),
                 np.ndarray((2, 2), dtype=np.float64, buffer=bytearray(33), offset=1)]:
     assert native.total_cdf(invalid) is None
+    assert native.score_summary(invalid, 0, 0) is None
+
+from unittest.mock import patch
+from sofascore import goal_distribution as gd
+for shape in [(1,1), (1,7), (8,1), (3,4), (43,38), (75,101)]:
+    for x in (rng.random(shape), np.ones(shape), rng.integers(0, 4, shape).astype(float)):
+        x /= x.sum()
+        for home, away in [(0,0), (2,3), (6,5), (9,10)]:
+            matrix, indices = native.score_summary(x, home, away)
+            expected = np.zeros((7,7))
+            i,j = np.indices(shape)
+            np.add.at(expected, (np.minimum(i+home,6), np.minimum(j+away,6)), x)
+            np.testing.assert_array_equal(matrix, expected)
+            np.testing.assert_array_equal(indices, np.argsort(-x.ravel(), kind="stable")[:8])
+            args = (x, {"home": home, "away": away}, (0.5, 2.5, 6.5))
+            actual = gd.markets(*args)
+            with patch.object(native, "score_summary", return_value=None):
+                assert actual == gd.markets(*args)
+for value in (np.nan, np.inf, -np.inf):
+    assert native.score_summary(np.array([[value]]), 0, 0) is None
+for offset in (-1, 0.5):
+    assert native.score_summary(np.ones((1,1)), offset, 0) is None
+    assert native.score_summary(np.ones((1,1)), 0, offset) is None
 """, str(target)], check=True, cwd=root)

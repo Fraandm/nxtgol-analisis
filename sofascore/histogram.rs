@@ -55,6 +55,46 @@ pub unsafe extern "C" fn total_cdf(
     true
 }
 
+/// Accumulate presented scores and retain the eight highest-weight cells.
+///
+/// # Safety
+/// The caller owns disjoint aligned buffers of lengths rows * cols, 49, and
+/// min(rows * cols, 8). The matrix must be zero-initialized.
+#[no_mangle]
+pub unsafe extern "C" fn score_summary(
+    joint: *const f64, rows: usize, cols: usize, home: usize, away: usize,
+    matrix: *mut f64, indices: *mut usize,
+) -> bool {
+    if rows == 0 || cols == 0 || joint.is_null() || matrix.is_null() || indices.is_null() {
+        return false;
+    }
+    let src = std::slice::from_raw_parts(joint, rows * cols);
+    let scores = std::slice::from_raw_parts_mut(matrix, 49);
+    let top = std::slice::from_raw_parts_mut(indices, src.len().min(8));
+    let mut occupied = 0;
+    for (i, row) in src.chunks_exact(cols).enumerate() {
+        let matrix_row = i.saturating_add(home).min(6) * 7;
+        for (j, &weight) in row.iter().enumerate() {
+            if !weight.is_finite() {
+                return false;
+            }
+            scores[matrix_row + j.saturating_add(away).min(6)] += weight;
+
+            let mut rank = occupied;
+            while rank > 0 && weight > src[top[rank - 1]] {
+                rank -= 1;
+            }
+            if rank < top.len() {
+                let end = occupied.min(top.len() - 1);
+                top.copy_within(rank..end, rank + 1);
+                top[rank] = i * cols + j;
+                occupied = (occupied + 1).min(top.len());
+            }
+        }
+    }
+    true
+}
+
 /// Count integer frequencies and find both values bracketing the percentile.
 /// Values outside the frequency table are handled by the caller's fallback.
 ///
