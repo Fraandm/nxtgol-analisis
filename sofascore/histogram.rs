@@ -27,6 +27,34 @@ pub unsafe extern "C" fn count_histogram(
     true
 }
 
+/// Accumulate goal totals in the same order as a row-major weighted bincount.
+///
+/// # Safety
+/// The caller owns disjoint aligned buffers of lengths rows * cols and
+/// rows + cols - 1. The output must be zero-initialized.
+#[no_mangle]
+pub unsafe extern "C" fn total_cdf(
+    joint: *const f64, rows: usize, cols: usize, result: *mut f64,
+) -> bool {
+    if rows == 0 || cols == 0 || joint.is_null() || result.is_null() {
+        return false;
+    }
+
+    let src = std::slice::from_raw_parts(joint, rows * cols);
+    let dst = std::slice::from_raw_parts_mut(result, rows + cols - 1);
+    for (i, row) in src.chunks_exact(cols).enumerate() {
+        for (total, &weight) in dst[i..i + cols].iter_mut().zip(row) {
+            *total += weight;
+        }
+    }
+    let mut cumulative = dst[0];
+    for total in &mut dst[1..] {
+        cumulative += *total;
+        *total = cumulative;
+    }
+    true
+}
+
 /// Count integer frequencies and find both values bracketing the percentile.
 /// Values outside the frequency table are handled by the caller's fallback.
 ///

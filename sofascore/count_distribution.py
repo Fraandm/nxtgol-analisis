@@ -2,6 +2,7 @@
 
 import numpy as np
 from . import goal_distribution as gd
+from . import native_histogram
 
 CORNER_POWER = 0.7
 CARD_POWER = 0.8
@@ -67,12 +68,21 @@ def quantiles(cdf, observed):
     return dict(zip(labels, counts.tolist()))
 
 
+def _total_cdf(joint):
+    """Distribution of the sum, preserving shared tempo and row-major order."""
+    result = native_histogram.total_cdf(joint)
+    if result is not None:
+        return result
+    rows, cols = joint.shape
+    totals = np.arange(rows)[:, None] + np.arange(cols)
+    return np.cumsum(np.bincount(totals.ravel(), weights=joint.ravel()))
+
+
 def score_quantiles(joint, current):
     result = {}
     for axis, s in ((1, "home"), (0, "away")):
         result[s] = quantiles(np.cumsum(joint.sum(axis)), current[s])
-    i, j = np.indices(joint.shape)
-    cdf = np.cumsum(np.bincount((i + j).ravel(), weights=joint.ravel()))
+    cdf = _total_cdf(joint)
     result["total"] = quantiles(cdf, current["home"] + current["away"])
     return result
 
@@ -132,8 +142,7 @@ def markets(model, state, thresholds, team_lines, order=24, beta_order=8):
             # Condicionar antes de combinar ambos equipos evita tratarlos
             # como independientes cuando comparten el ritmo o la intensidad.
             joint = parts[0].T @ (w[:, None] * parts[1])
-            i, j = np.indices(joint.shape)
-            cdf = np.cumsum(np.bincount((i + j).ravel(), weights=joint.ravel()))
+            cdf = _total_cdf(joint)
         percentiles["total"][key] = quantiles(cdf, sum(base.values()))
         totals[key] = lines(cdf, sum(base.values()), levels)
     return totals, saves, percentiles

@@ -44,6 +44,31 @@ def count(array, bins, step):
 
 
 @lru_cache(maxsize=1)
+def _load_total_cdf():
+    try:
+        fn = _load_library().total_cdf
+    except AttributeError:
+        return None
+    fn.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_void_p)
+    fn.restype = ctypes.c_bool
+    return fn
+
+
+def total_cdf(joint):
+    if (not isinstance(joint, np.ndarray) or joint.ndim != 2 or not joint.size or joint.dtype != np.float64
+            or not joint.flags.c_contiguous or not joint.flags.aligned):
+        return None
+    calculate = _load_total_cdf()
+    if calculate is None:
+        return None
+    rows, cols = joint.shape
+    totals = np.zeros(rows + cols - 1, dtype=np.float64)
+    if calculate(joint.ctypes.data, rows, cols, totals.ctypes.data):
+        return totals
+    return None
+
+
+@lru_cache(maxsize=1)
 def _load_adaptive_counter():
     try:
         fn = _load_library().adaptive_histogram_i32
