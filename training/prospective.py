@@ -41,6 +41,10 @@ def initialize(db, artifact=None):
         CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY, created REAL,
             base TEXT, candidate TEXT, snapshot TEXT);
         CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY, home INTEGER, away INTEGER);
+        CREATE TABLE IF NOT EXISTS verified_at (id INTEGER PRIMARY KEY, observed REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS learning (
+            id INTEGER PRIMARY KEY CHECK(id=1), manifest TEXT NOT NULL, artifact BLOB);
+        CREATE TABLE IF NOT EXISTS previous_fixtures (id INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS voided (
             id INTEGER PRIMARY KEY, checked REAL NOT NULL,
             reason TEXT NOT NULL CHECK(reason IN ('cancelled','postponed','rescheduled')),
@@ -52,7 +56,7 @@ def initialize(db, artifact=None):
     """)
     prematch_context.initialize(db)
     if artifact is not None:
-        content = artifact.read_bytes()
+        content = artifact if isinstance(artifact, bytes) else artifact.read_bytes()
         digest = hashlib.sha256(content).hexdigest()
         model = json.loads(content)
         if not model.get("adaptive") or not model.get("calibrator"):
@@ -97,8 +101,9 @@ def register(db, fixtures, now, *, day=None, failures=()):
                 continue
             if datetime.fromtimestamp(kickoff, timezone.utc).date().isoformat() < START:
                 continue
-            db.execute("INSERT OR IGNORE INTO fixtures VALUES(?,?,?,?)",
-                       (match["id"], kickoff, match["league"], now))
+            db.execute("""INSERT OR IGNORE INTO fixtures
+                SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM previous_fixtures WHERE id=?)""",
+                       (match["id"], kickoff, match["league"], now, match["id"]))
 
 
 def vector(winner):
@@ -156,14 +161,16 @@ def verify(db, source, now):
         if result:
             with db:
                 if result[0] == kickoff:
-                    db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?)", (event, *result[1]))
+                    inserted = db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?)", (event, *result[1]))
+                    if inserted.rowcount:
+                        db.execute("INSERT INTO verified_at VALUES(?,?)", (event, time.time()))
                 elif type(result[0]) is int and result[0] > 0:
                     db.execute("INSERT OR IGNORE INTO voided VALUES(?,?,?,?)",
                                (event, now, "rescheduled", result[0]))
 
 
-def report(db):
-    rows = db.execute("""
+def eligible_rows(db):
+    return db.execute("""
         SELECT f.id,f.kickoff,p.base,p.candidate,r.home,r.away
         FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
         AND p.created>=f.registered AND p.created<f.kickoff
@@ -171,6 +178,10 @@ def report(db):
         WHERE NOT EXISTS (SELECT 1 FROM voided WHERE id=f.id)
         ORDER BY f.kickoff,f.id
     """).fetchall()
+
+
+def report(db):
+    rows = eligible_rows(db)
     exclusions = dict(db.execute("SELECT reason,count(*) FROM voided GROUP BY reason"))
     leagues_by_id = dict(db.execute("SELECT id,league FROM fixtures"))
     scored = [r for r in rows if r[2] and r[4] is not None]
@@ -187,6 +198,10 @@ def report(db):
         SELECT phase,count(*),count(json_extract(payload,'$.error')),
                sum(coalesce(json_extract(payload,'$.lineup.confirmed'),0))
         FROM prematch_context GROUP BY phase""")}
+    learned = db.execute("SELECT manifest FROM learning WHERE id=1").fetchone()
+    if learned:
+        manifest = json.loads(learned[0])
+        result["learning"] = {k: manifest[k] for k in ("status", "until", "training_count")}
     # Select a cutoff by sample size and diversity only, never by performance.
     days_seen, leagues_seen = set(), set()
     for n, row in enumerate(pairs, 1):
@@ -240,15 +255,21 @@ def cycle(db, source, model, limit):
     if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
         raise ValueError("Cambió el código de inferencia de la reserva")
     if "cohort" in report(db):
+        from training.progressive import close
+        close(db)
         return
     now = datetime.now(timezone.utc)
     verify(db, source, time.time())
     progress = report(db)
-    if "cohort" in progress or progress.get("waiting_results"):
+    if "cohort" in progress:
+        from training.progressive import close
+        close(db)
+        return
+    if progress.get("waiting_results"):
         return
     for offset in range(4):
         day = (now + timedelta(days=offset)).date().isoformat()
-        if day >= START:
+        if day >= START and ensemble.day(day) > model["until"]:
             try:
                 fixtures = source.schedule(day)
             except (NetworkError, NotFoundError):
@@ -271,6 +292,16 @@ def cycle(db, source, model, limit):
                     print(event, "registrado" if saved else "excluido", flush=True)
 
 
+def operate(db, model, args):
+    if args.capture:
+        cycle(db, Source(), model, args.limit)
+    elif args.late_context and "cohort" not in report(db):
+        if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
+            raise ValueError("Cambió el código de inferencia de la reserva")
+        prematch_context.late_cycle(db, Source(), model, args.limit)
+    return report(db)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path)
@@ -284,10 +315,13 @@ if __name__ == "__main__":
         parser.error("--limit debe ser positivo")
     with closing(sqlite3.connect(args.database)) as db:
         model = initialize(db, args.model)
-        if args.capture:
-            cycle(db, Source(), model, args.limit)
-        elif args.late_context and "cohort" not in report(db):
-            if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
-                raise ValueError("Cambió el código de inferencia de la reserva")
-            prematch_context.late_cycle(db, Source(), model, args.limit)
-        print(json.dumps(report(db), indent=2))
+        status = operate(db, model, args)
+        if (args.database.resolve() == DATABASE.resolve()
+                and status.get("learning", {}).get("status") == "requires_new_cohort"):
+            from training.progressive import successor
+            path = DATABASE.with_suffix(".next.db")
+            if path.exists() or args.capture:
+                with closing(sqlite3.connect(path)) as next_db:
+                    child = successor(db, next_db)
+                    status["next"] = operate(next_db, child, args)
+        print(json.dumps(status, indent=2))
