@@ -44,6 +44,10 @@ class Source:
                                  include_context=True, include_lineups=True,
                                  include_referee=True)
 
+    def confirmed(self, match_id):
+        detail = self.extractor.get_match(int(match_id), sections=["lineups"])
+        return (detail.get("lineups") or {}).get("confirmed") is True
+
     def result(self, match_id):
         match = self.extractor.get_match(int(match_id)).get("match") or {}
         status = match.get("status_type")

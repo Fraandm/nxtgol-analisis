@@ -14,6 +14,7 @@ import numpy as np
 from sofascore import ensemble
 from sofascore.exceptions import NetworkError, NotFoundError
 from sofascore.paired_metrics import _accuracy_interval, _probabilities
+from training import prematch_context
 from training.prospective_source import FixtureVoided, Source
 from training.reference_212 import REF, reference
 from training.train_ensemble import metrics, beats
@@ -49,6 +50,7 @@ def initialize(db, artifact=None):
             day TEXT NOT NULL, checked REAL NOT NULL, fixtures INTEGER NOT NULL,
             failures TEXT NOT NULL);
     """)
+    prematch_context.initialize(db)
     if artifact is not None:
         content = artifact.read_bytes()
         digest = hashlib.sha256(content).hexdigest()
@@ -117,6 +119,12 @@ def record(db, source, baseline, model, event, kickoff):
     base = vector(summary["probabilities"]["winner"])
     prediction = ensemble.forecast(analysis, summary, model=model)
     candidate = vector(prediction["winner"]) if prediction["models"] else None
+    try:
+        payload = prematch_context.describe(analysis, model, candidate)
+        json.dumps(payload, allow_nan=False)
+    except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+        # A diagnostic failure must never remove a valid prediction from the cohort.
+        payload = {"schema": 1, "error": type(exc).__name__}
     created = time.time()
     if created >= kickoff:
         return False
@@ -125,6 +133,8 @@ def record(db, source, baseline, model, event, kickoff):
             INSERT OR IGNORE INTO predictions SELECT id,?,?,?,? FROM fixtures
             WHERE id=? AND kickoff=? AND registered<=? AND kickoff>?
         """, (created, base, candidate, snapshot, event, kickoff, created, created))
+        if changed.rowcount:
+            prematch_context.save(db, event, "initial", created, payload)
     return changed.rowcount == 1
 
 
@@ -172,6 +182,11 @@ def report(db):
                   baseline=sum(bool(r[2]) for r in rows),
                   candidate=sum(bool(r[3]) for r in rows), verified=len(scored),
                   paired=len(pairs), minimum=500, passed=False)
+    result["context"] = {phase: {"saved": count, "errors": errors, "confirmed": confirmed}
+                         for phase, count, errors, confirmed in db.execute("""
+        SELECT phase,count(*),count(json_extract(payload,'$.error')),
+               sum(coalesce(json_extract(payload,'$.lineup.confirmed'),0))
+        FROM prematch_context GROUP BY phase""")}
     # Select a cutoff by sample size and diversity only, never by performance.
     days_seen, leagues_seen = set(), set()
     for n, row in enumerate(pairs, 1):
@@ -260,7 +275,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path)
     parser.add_argument("--database", type=Path, default=DATABASE)
-    parser.add_argument("--capture", action="store_true")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--capture", action="store_true")
+    operation.add_argument("--late-context", action="store_true")
     parser.add_argument("--limit", type=int, default=10)
     args = parser.parse_args()
     if args.limit <= 0:
@@ -269,4 +286,8 @@ if __name__ == "__main__":
         model = initialize(db, args.model)
         if args.capture:
             cycle(db, Source(), model, args.limit)
+        elif args.late_context and "cohort" not in report(db):
+            if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
+                raise ValueError("Cambió el código de inferencia de la reserva")
+            prematch_context.late_cycle(db, Source(), model, args.limit)
         print(json.dumps(report(db), indent=2))

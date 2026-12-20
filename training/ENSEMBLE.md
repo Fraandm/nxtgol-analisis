@@ -39,6 +39,16 @@ La captura desde el 22/12/2026 usa el código de simulación y los módulos de l
 - `./training/register_prospective_task.ps1` registra una tarea local de Windows durante 90 días a las 02:15, 08:15, 14:15 y 20:15 locales. Requiere el entorno del proyecto, Git, red y sesión disponible. El comando de registro evita sustituir una tarea existente. Se puede desactivar con `Disable-ScheduledTask -TaskName NxtGol-Prospectiva-Adaptativa`.
 - Se cierra al final del primer día UTC en que se cumplen simultáneamente los mínimos de 500 pares, diez días y dos competiciones. Los partidos pendientes de ese periodo impiden el cierre. El intervalo del 95 % para la diferencia de acierto se calcula remuestreando jornadas UTC completas 2.000 veces. Se exige cobertura de la base para toda la cohorte, al menos diez días y dos competiciones, mejor acierto, Brier y pérdida logarítmica en los pares y en el conjunto con respaldo, sin deterioro de precisión, F1 ni Brier visitante ni de Brier de empate en los pares. Las métricas se mantienen ocultas antes del cierre. El umbral de 500 no demuestra por sí solo una mejora sostenida.
 
+### Contexto previo para aprendizaje posterior
+
+La tabla local `prematch_context` separa las variables registradas al generar la previa (`initial`) de una segunda observación (`late`). La primera captura conserva el vector usado por el modelo y verifica que reproduzca el 1X2 cuando hay candidato. Si falla la verificación queda un error en lugar del vector y se conserva el pronóstico. Las primeras 20 previas del 22 y 23 de diciembre se registraron antes de añadir esta tabla. No se rellenan retrospectivamente.
+
+Se agregan por equipo y posición los titulares, suplentes y ausentes, con cobertura de valoraciones y concentración del valor de mercado. Las horas de descanso se calculan entre inicios de partidos observados, excluyendo el mismo día UTC y los posteriores. Los recuentos de viajes son visitas observadas durante 14 días. El historial disponible puede ser incompleto.
+
+`./training/register_context_task.ps1` programa `python -m training.prospective --late-context --limit 24` cada 20 minutos durante 90 días. Solo consulta encuentros con pronóstico registrado entre 75 y 5 minutos antes del inicio. Hasta la última media hora espera alineaciones confirmadas. Si faltan, conserva el estado disponible en la última media hora. Se puede desactivar con `Disable-ScheduledTask -TaskName NxtGol-Contexto-Prepartido`. El informe `python -m training.prospective` muestra capturas, errores y confirmaciones por fase.
+
+La observación tardía nunca sustituye las variables originales ni modifica la predicción evaluada. El entrenamiento no consume la reserva abierta. Tras su cierre, cualquier modelo ajustado con estos datos necesitará otra reserva posterior.
+
 ## Ejecución
 
 Actualizar primero los ficheros JSONL de clubes y alineaciones con los colectores de [datos](data/README.md). Desde la raíz del repositorio, con uv disponible, se puede ejecutar una revisión semanal mientras el proceso siga abierto.
