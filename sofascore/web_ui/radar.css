@@ -151,3 +151,11 @@
 #radarContent :is([data-kind=upset],[data-kind=away]) { --signal:var(--accent-2); }
 #radarContent [data-kind=disagreement] { --signal:#a378ed; }
 .radar-signals li { border-color:var(--signal,var(--accent)); border-radius:2px 8px 8px 2px; }
+
+.radar-query-field { display: grid; min-width: 0; gap: 5px; }
+.radar-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 44px; }
+.radar-summary button { background: transparent; border: 0; color: var(--accent); font: inherit; font-size: .875rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.radar-search { display: flex; gap: 6px; min-width: 0; }
+.radar-search input { flex: 1; }
+.radar-search button { padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-solid); color: var(--text); font: inherit; cursor: pointer; }
+.radar-search button[hidden] { display: none; }

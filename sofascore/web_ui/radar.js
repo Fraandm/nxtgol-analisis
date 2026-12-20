@@ -124,9 +124,14 @@ const radarPanel = (() => {
       select.value = league;
     }
 
-    const search = query.trim().toLocaleLowerCase("es");
-    const base = entries.filter(({ match }) => (!league || competition(match) === league) &&
-      (!search || `${matchTitle(match)} ${competition(match)}`.toLocaleLowerCase("es").includes(search)));
+    const search = normalizeText(query);
+    const words = search.split(" ");
+    const base = entries.filter(({ match }) => {
+      if (league && competition(match) !== league) return false;
+      if (!search) return true;
+      const text = normalizeText(`${matchTitle(match)} ${competition(match)}`);
+      return words.every(word => text.includes(word));
+    });
     const counts = new Map(signals.map(({ id }) => [id, base.filter(item => item.tags.has(id)).length]));
     for (const option of root.querySelector("[data-radar-signal]").options) {
       option.textContent = option.value ? `${byId.get(option.value).title} (${counts.get(option.value)})` : "Todas las señales";
@@ -141,6 +146,8 @@ const radarPanel = (() => {
     root.querySelector(".radar-coverage").textContent = `${covered} de ${entries.length} partidos con previa 1X2`;
     root.querySelector(".radar-status").textContent =
       `${shown.length} de ${entries.length} partidos visibles`;
+    root.querySelector("[data-radar-reset]").hidden = !(search || league || filter);
+    root.querySelector("[data-radar-clear]").hidden = !query;
     root.querySelector(".radar-results").innerHTML = shown.map(renderEntry).join("") ||
       `<p class="radar-empty">${matches.length ? "No hay partidos que coincidan con estos filtros." :
         upcomingOnly && state.matches.length ? "No hay partidos pendientes de empezar en esta jornada." :
@@ -161,7 +168,7 @@ const radarPanel = (() => {
       <div class="radar-shortcuts">${[["solid","Sólidos"],["uncertain","Abiertos"],["upset","Sorpresa visitante"],["disagreement","Discrepancias"],["goals","Muchos goles"]].map(([key,label])=>`<button type="button" data-signal-shortcut="${key}" data-kind="${key}"><strong>0</strong>${label}</button>`).join("")}</div>
       <label class="radar-upcoming"><input type="checkbox" data-radar-upcoming> Solo partidos sin iniciar</label>
       <div class="radar-filters">
-        <label>Buscar partido<input type="search" data-radar-query placeholder="Equipo o competición"></label>
+        <div class="radar-query-field"><label for="radarQuery">Buscar partido</label><div class="radar-search"><input id="radarQuery" type="search" data-radar-query placeholder="Equipo o competición"><button type="button" data-radar-clear aria-label="Limpiar búsqueda">Limpiar</button></div></div>
         <label>Competición<select data-radar-league></select></label>
         <label>Señal<select data-radar-signal><option value="">Todas las señales</option>
           ${signals.map(({ id, title }) => `<option value="${id}">${title}</option>`).join("")}
@@ -171,7 +178,8 @@ const radarPanel = (() => {
         <dl>${signals.map(({ title, rule }) => `<div><dt>${title}</dt><dd>${rule}</dd></div>`).join("")}</dl>
         <p>Si faltan los datos de una señal, se omite. «pp» indica puntos porcentuales.</p>
       </details>
-      <p class="radar-status" role="status"></p>
+      <div class="radar-summary"><p class="radar-status" role="status"></p>
+        <button type="button" data-radar-reset hidden>Quitar filtros</button></div>
       <p class="radar-no-previews radar-muted" hidden>Usa «Analizar jornada» para abrir Mi jornada, donde puedes generar las previas.</p>
       <div class="radar-results"></div>`;
 
@@ -191,6 +199,20 @@ const radarPanel = (() => {
       draw();
     });
     root.addEventListener("click", ({ target: clicked }) => {
+      const reset = clicked.closest("[data-radar-reset]");
+      if (reset || clicked.closest("[data-radar-clear]")) {
+        if (reset) {
+          league = filter = "";
+          root.querySelector("[data-radar-league]").value = "";
+          root.querySelector("[data-radar-signal]").value = "";
+        }
+        query = "";
+        const input = root.querySelector("[data-radar-query]");
+        input.value = "";
+        draw();
+        input.focus();
+        return;
+      }
       const shortcut=clicked.closest("[data-signal-shortcut]");
       if(shortcut){
         filter=filter===shortcut.dataset.signalShortcut?"":shortcut.dataset.signalShortcut;
