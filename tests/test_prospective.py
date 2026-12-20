@@ -71,6 +71,42 @@ class ProspectiveTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT kickoff FROM fixtures").fetchall(),
                          [(self.kickoff,)])
         self.assertEqual(self.db.execute("SELECT * FROM results").fetchall(), [])
+        self.assertEqual(prospective.report(self.db)["exclusions"], {"rescheduled": 1})
+
+    def test_voided_fixture_preserves_frozen_prediction_and_missing_result_is_retried(self):
+        prospective.register(self.db, [self.fixture(), self.fixture(2)], self.now)
+        self.assertTrue(self.record(self.now + 1))
+        self.source.result.side_effect = [prospective.FixtureVoided("cancelled"), None,
+                                          (self.kickoff, [2, 0])]
+        prospective.verify(self.db, self.source, self.kickoff + 8000)
+        prospective.verify(self.db, self.source, self.kickoff + 9000)
+        self.assertEqual(self.source.result.call_count, 3)
+        self.assertEqual(self.db.execute("SELECT id FROM predictions").fetchall(), [(1,)])
+        self.assertEqual(self.db.execute("SELECT id FROM results").fetchall(), [(2,)])
+        result = prospective.report(self.db)
+        self.assertEqual(result["registered"], 2)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(result["exclusions"], {"cancelled": 1})
+        self.assertEqual(result["paired"], 0)
+
+    def test_500_in_one_day_do_not_freeze_the_cohort(self):
+        prospective.register(self.db, [self.fixture(i) for i in range(500)], self.now)
+        with self.db:
+            self.db.execute("""INSERT INTO predictions
+                SELECT id,registered,'[0,0,1]','[0,0,1]','s' FROM fixtures""")
+            self.db.execute("INSERT INTO results SELECT id,0,1 FROM fixtures")
+        result = prospective.report(self.db)
+        self.assertEqual((result["paired"], result["days"], result["leagues"]), (500, 1, 1))
+        self.assertNotIn("cohort", result)
+        self.assertNotIn("experimental", result)
+
+    def test_incomplete_schedule_is_visible_until_successful_retry(self):
+        day = prospective.START
+        prospective.register(self.db, [self.fixture()], self.now, day=day, failures=[17])
+        self.assertEqual(prospective.report(self.db)["incomplete_schedule_days"], [day])
+        prospective.register(self.db, [self.fixture()], self.now+1, day=day)
+        self.assertEqual(prospective.report(self.db)["incomplete_schedule_days"], [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM schedules").fetchone()[0], 2)
 
     def test_unavailable_candidate_keeps_baseline_without_a_pair(self):
         prospective.register(self.db, [self.fixture()], self.now)
@@ -114,7 +150,9 @@ class ProspectiveTests(unittest.TestCase):
             self.assertFalse(promote_pending(active, audit, pending))
 
     def test_cohort_at_threshold_waits_for_all_same_day_results(self):
-        prospective.register(self.db, [self.fixture(event) for event in range(1, 502)], self.now)
+        prospective.register(self.db, [
+            dict(self.fixture(event, self.kickoff+min(9, event//50)*86400), league=str(event % 4))
+            for event in range(1, 502)], self.now)
         probabilities = json.dumps([.6, .2, .2])
         with self.db:
             self.db.executemany("INSERT INTO predictions VALUES(?,?,?,?,?)", [
@@ -136,5 +174,6 @@ class ProspectiveTests(unittest.TestCase):
             self.db.execute("INSERT INTO results VALUES(501,0,1)")
         report = prospective.report(self.db)
         self.assertEqual(report["cohort"], 501)
+        self.assertEqual(report["accuracy_delta_ci95"], [0., 0.])
         self.assertAlmostEqual(report["coverage"], 500 / 501)
         self.assertFalse(report["passed"])

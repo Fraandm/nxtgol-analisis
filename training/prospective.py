@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,8 +13,8 @@ import numpy as np
 
 from sofascore import ensemble
 from sofascore.exceptions import NetworkError, NotFoundError
-from sofascore.paired_metrics import _probabilities
-from training.prospective_source import Source
+from sofascore.paired_metrics import _accuracy_interval, _probabilities
+from training.prospective_source import FixtureVoided, Source
 from training.reference_212 import REF, reference
 from training.train_ensemble import metrics, beats
 
@@ -39,7 +40,14 @@ def initialize(db, artifact=None):
         CREATE TABLE IF NOT EXISTS predictions (id INTEGER PRIMARY KEY, created REAL,
             base TEXT, candidate TEXT, snapshot TEXT);
         CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY, home INTEGER, away INTEGER);
+        CREATE TABLE IF NOT EXISTS voided (
+            id INTEGER PRIMARY KEY, checked REAL NOT NULL,
+            reason TEXT NOT NULL CHECK(reason IN ('cancelled','postponed','rescheduled')),
+            revised_kickoff INTEGER);
         CREATE TABLE IF NOT EXISTS runtime (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT);
+        CREATE TABLE IF NOT EXISTS schedules (
+            day TEXT NOT NULL, checked REAL NOT NULL, fixtures INTEGER NOT NULL,
+            failures TEXT NOT NULL);
     """)
     if artifact is not None:
         content = artifact.read_bytes()
@@ -76,8 +84,11 @@ def approved(candidate, database=DATABASE):
         return report(db)["passed"]
 
 
-def register(db, fixtures, now):
+def register(db, fixtures, now, *, day=None, failures=()):
     with db:
+        if day:
+            db.execute("INSERT INTO schedules VALUES(?,?,?,?)",
+                       (day, now, len(fixtures), json.dumps(sorted(set(failures)))))
         for match in fixtures:
             kickoff = match["kickoff"]
             if match["status"] != "notstarted" or kickoff <= now:
@@ -120,15 +131,25 @@ def record(db, source, baseline, model, event, kickoff):
 def verify(db, source, now):
     for event, kickoff in db.execute("""
         SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN results r ON r.id=f.id
-        WHERE r.id IS NULL AND f.kickoff < ? ORDER BY f.kickoff,f.id
+        LEFT JOIN voided v ON v.id=f.id
+        WHERE r.id IS NULL AND v.id IS NULL AND f.kickoff < ? ORDER BY f.kickoff,f.id
     """, (now-5400,)).fetchall():
         try:
             result = source.result(event)
+        except FixtureVoided as exc:
+            with db:
+                db.execute("INSERT OR IGNORE INTO voided VALUES(?,?,?,NULL)",
+                           (event, now, exc.reason))
+            continue
         except (NetworkError, NotFoundError):
             continue
-        if result and result[0] == kickoff:
+        if result:
             with db:
-                db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?)", (event, *result[1]))
+                if result[0] == kickoff:
+                    db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?)", (event, *result[1]))
+                elif type(result[0]) is int and result[0] > 0:
+                    db.execute("INSERT OR IGNORE INTO voided VALUES(?,?,?,?)",
+                               (event, now, "rescheduled", result[0]))
 
 
 def report(db):
@@ -136,17 +157,33 @@ def report(db):
         SELECT f.id,f.kickoff,p.base,p.candidate,r.home,r.away
         FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
         AND p.created>=f.registered AND p.created<f.kickoff
-        LEFT JOIN results r ON r.id=f.id ORDER BY f.kickoff,f.id
+        LEFT JOIN results r ON r.id=f.id
+        WHERE NOT EXISTS (SELECT 1 FROM voided WHERE id=f.id)
+        ORDER BY f.kickoff,f.id
     """).fetchall()
+    exclusions = dict(db.execute("SELECT reason,count(*) FROM voided GROUP BY reason"))
+    leagues_by_id = dict(db.execute("SELECT id,league FROM fixtures"))
     scored = [r for r in rows if r[2] and r[4] is not None]
     pairs = [r for r in scored if r[3]]
-    result = dict(registered=len(rows), baseline=sum(bool(r[2]) for r in rows),
+    incomplete = [day for day, in db.execute("""SELECT day FROM schedules
+        GROUP BY day HAVING MAX(failures='[]')=0 ORDER BY day""")]
+    result = dict(registered=len(leagues_by_id), eligible=len(rows), exclusions=exclusions,
+                  incomplete_schedule_days=incomplete,
+                  baseline=sum(bool(r[2]) for r in rows),
                   candidate=sum(bool(r[3]) for r in rows), verified=len(scored),
                   paired=len(pairs), minimum=500, passed=False)
-    if len(pairs) < 500:
+    # Select a cutoff by sample size and diversity only, never by performance.
+    days_seen, leagues_seen = set(), set()
+    for n, row in enumerate(pairs, 1):
+        end = row[1] // 86400
+        days_seen.add(end)
+        leagues_seen.add(leagues_by_id[row[0]])
+        if n >= 500 and len(days_seen) >= 10 and len(leagues_seen) >= 2:
+            break
+    else:
+        result.update(days=len(days_seen), leagues=len(leagues_seen))
         return result
     # Close at the first qualifying UTC day, including every fixture on that day.
-    end = pairs[499][1] // 86400
     cohort = [r for r in rows if r[1] // 86400 <= end]
     if any(r[4] is None for r in cohort):
         result["waiting_results"] = True
@@ -161,16 +198,21 @@ def report(db):
     full_base = metrics(np.array([json.loads(r[2]) for r in covered]), all_y)
     deployed = metrics(np.array([json.loads(r[3] or r[2]) for r in covered]), all_y)
     days = len({r[1] // 86400 for r in common})
-    leagues = db.execute("""SELECT COUNT(DISTINCT league) FROM fixtures
-        JOIN predictions USING(id) WHERE kickoff < ? AND candidate IS NOT NULL""",
-        ((end + 1) * 86400,)).fetchone()[0]
+    leagues = len({leagues_by_id[r[0]] for r in common})
     complete = len(covered) == len(cohort)
+    deltas = defaultdict(list)
+    for r, actual in zip(common, y):
+        diff = int(np.argmax(json.loads(r[3])) == actual) - int(np.argmax(json.loads(r[2])) == actual)
+        deltas[r[1] // 86400].append(diff)
+    final_day = datetime.fromtimestamp(end * 86400, timezone.utc).date().isoformat()
     result.update(cohort=len(cohort), coverage=len(common)/len(cohort),
+                  until=final_day, accuracy_delta_ci95=_accuracy_interval(deltas, len(common)),
                   days=days, leagues=leagues,
                   operational=dict(reference=full_base, with_fallback=deployed,
                                    fallback=len(covered)-len(common)),
                   reference=base, experimental=candidate,
-                  passed=complete and days >= 10 and leagues >= 2
+                  passed=complete and not any(d <= final_day for d in incomplete)
+                  and days >= 10 and leagues >= 2
                   and beats(candidate, base) and beats(deployed, full_base)
                   and candidate["away"]["precision"] >= base["away"]["precision"]
                   and candidate["away"]["f1"] >= base["away"]["f1"]
@@ -186,12 +228,18 @@ def cycle(db, source, model, limit):
         return
     now = datetime.now(timezone.utc)
     verify(db, source, time.time())
-    if report(db)["paired"] >= 500:
+    progress = report(db)
+    if "cohort" in progress or progress.get("waiting_results"):
         return
     for offset in range(4):
         day = (now + timedelta(days=offset)).date().isoformat()
         if day >= START:
-            register(db, source.schedule(day), time.time())
+            try:
+                fixtures = source.schedule(day)
+            except (NetworkError, NotFoundError):
+                register(db, [], time.time(), day=day, failures=["schedule"])
+                continue
+            register(db, fixtures, time.time(), day=day, failures=source.failed_tournaments)
     pending = db.execute("""
         SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
         WHERE p.id IS NULL AND f.kickoff > ? ORDER BY f.kickoff,f.id LIMIT ?
