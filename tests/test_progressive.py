@@ -77,6 +77,9 @@ class ProgressiveTests(unittest.TestCase):
         self.assertEqual(child["calibration_n"], 347)
         self.assertEqual(sum(b[1] for b in child["confidence"].values()), 200)
         self.assertEqual(child["adaptive"], self.model["adaptive"])
+        control = prospective.calibration_control(child, {"x": self.x[0].tolist()}, "0")
+        np.testing.assert_allclose(control["probabilities"], self.probs[0])
+        self.assertEqual(control["parent"], audit["parent"])
         self.assertEqual(child["until"], ensemble.day(self.now))
         next_db = sqlite3.connect(":memory:")
         self.addCleanup(next_db.close)
@@ -103,3 +106,21 @@ class ProgressiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reproducen"):
             self.close()
         self.assertIsNone(self.db.execute("SELECT * FROM learning").fetchone())
+
+    def test_calibration_control_needs_all_simultaneous_pairs(self):
+        self.seed(500)
+        self.model["calibration_control"] = {"parent":"original"}
+        encoded = json.dumps({"control":{"parent":"original","probabilities":[.5,.25,.25]}})
+        with self.db:
+            self.db.execute("UPDATE protocol SET model=?", (json.dumps(self.model),))
+            self.db.execute("UPDATE prematch_context SET payload=?", (encoded,))
+            self.db.execute("UPDATE prematch_context SET observed=observed+1 WHERE id=1 AND phase='initial'")
+        status = prospective.report(self.db)
+        self.assertFalse(status["passed"])
+        self.assertEqual(status["recalibration"], {"complete":False,"n":499,"passed":False})
+        with self.db:
+            self.db.execute("UPDATE prematch_context SET observed=observed-1 WHERE id=1 AND phase='initial'")
+        comparison = prospective.report(self.db)["recalibration"]
+        self.assertTrue(comparison["complete"])
+        self.assertEqual(comparison["previous"]["n"], 500)
+        self.assertEqual(len(comparison["accuracy_delta_ci95"]), 2)

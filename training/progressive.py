@@ -98,6 +98,10 @@ def close(db):
                 until = datetime.fromtimestamp(closed, timezone.utc).date()
                 child.update(until=max(parent["until"], until.toordinal()),
                              version=f"recalibrated-{until.isoformat()}-{digest[:12]}")
+                # Only calibration changes the probabilities. Keep the old parameters
+                # to produce a simultaneous control on the next independent cohort.
+                child["calibration_control"] = dict(parent=digest,
+                    calibrator=parent["calibrator"], weight=parent["calibration_weight"])
                 artifact = json.dumps(child, allow_nan=False, separators=(",", ":")).encode()
                 manifest.update(status="requires_new_cohort",
                                 sha256=hashlib.sha256(artifact).hexdigest())

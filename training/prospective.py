@@ -113,6 +113,14 @@ def vector(winner):
     return json.dumps(p)
 
 
+def calibration_control(model, payload, league):
+    prior = model["calibration_control"]
+    original = dict(model, calibrator=prior["calibrator"], calibration_weight=prior["weight"])
+    x = np.asarray([payload["x"]], dtype=float)
+    probs = ensemble.combine(ensemble.components(x, original), x, [league], original)[0]
+    return dict(parent=prior["parent"], probabilities=probs.tolist())
+
+
 def record(db, source, baseline, model, event, kickoff):
     analysis = source.analysis(event)
     match = analysis["match"]
@@ -126,6 +134,9 @@ def record(db, source, baseline, model, event, kickoff):
     candidate = vector(prediction["winner"]) if prediction["models"] else None
     try:
         payload = prematch_context.describe(analysis, model, candidate)
+        if candidate and model.get("calibration_control"):
+            league = str((match.get("tournament") or {}).get("id"))
+            payload["control"] = calibration_control(model, payload, league)
         json.dumps(payload, allow_nan=False)
     except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
         # A diagnostic failure must never remove a valid prediction from the cohort.
@@ -178,6 +189,31 @@ def eligible_rows(db):
         WHERE NOT EXISTS (SELECT 1 FROM voided WHERE id=f.id)
         ORDER BY f.kickoff,f.id
     """).fetchall()
+
+
+def compare_calibration(db, common, y, candidate, digest):
+    controls = {}
+    for event, payload in db.execute("""SELECT c.id,c.payload FROM prematch_context c
+            JOIN predictions p ON p.id=c.id AND c.observed=p.created WHERE c.phase='initial'"""):
+        control = json.loads(payload).get("control") or {}
+        if control.get("parent") == digest:
+            controls[event] = _probabilities(control.get("probabilities"))
+    vectors = [controls.get(row[0]) for row in common]
+    n = sum(v is not None for v in vectors)
+    if n != len(common) or n < 500:
+        return dict(n=n, complete=False, passed=False)
+    previous = metrics(np.asarray(vectors), y)
+    by_day = defaultdict(list)
+    for row, actual, old in zip(common, y, vectors):
+        delta = int(np.argmax(json.loads(row[3])) == actual) - int(np.argmax(old) == actual)
+        by_day[row[1] // 86400].append(delta)
+    return dict(n=n, complete=True, previous=previous,
+                accuracy_delta_ci95=_accuracy_interval(by_day, n),
+                passed=beats(candidate, previous)
+                and candidate["away"]["precision"] >= previous["away"]["precision"]
+                and candidate["away"]["f1"] >= previous["away"]["f1"]
+                and candidate["away"]["brier"] <= previous["away"]["brier"]
+                and candidate["draw_brier"] <= previous["draw_brier"])
 
 
 def report(db):
@@ -248,6 +284,11 @@ def report(db):
                   and candidate["away"]["f1"] >= base["away"]["f1"]
                   and candidate["away"]["brier"] <= base["away"]["brier"]
                   and candidate["draw_brier"] <= base["draw_brier"])
+    control = json.loads(db.execute("SELECT model FROM protocol").fetchone()[0]).get("calibration_control")
+    if control:
+        comparison = compare_calibration(db, common, y, candidate, control["parent"])
+        result["recalibration"] = comparison
+        result["passed"] = result["passed"] and comparison["passed"]
     return result
 
 
