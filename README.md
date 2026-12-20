@@ -1,6 +1,32 @@
 # NxtGol
 
-Consulta la [guía de Mi jornada, simulaciones y rendimiento](NXTGOL.md) y la [validación del modelo candidato](training/ENSEMBLE.md).
+NxtGol permite preparar una jornada de fútbol, comparar pronósticos 1X2 y revisar cómo se comportan las probabilidades cuando llegan los resultados.
+
+| Edición | Cómo empezar |
+| --- | --- |
+| Windows estable | [SofaScore 2.1.2](https://github.com/Fraandm/sofascore-analisis/releases/tag/v2.1.2) conserva el nombre anterior. Elige `SofaScore-Setup-2.1.2.exe` para instalar o `SofaScore.exe` para usar el portable. |
+| NxtGol experimental | La rama `main` incluye las mejoras en desarrollo. [Compila la vista previa](#vista-previa-de-nxtgol) para probarlas en un perfil separado. |
+
+## Explorar una jornada
+
+1. En **Partidos**, pulsa **Ctrl + K** y escribe palabras del equipo y la competición en cualquier orden. La búsqueda ignora las tildes. Los contadores muestran cuántos partidos hay por estado dentro de la selección. Con el foco en una fila, usa **↑**, **↓**, **Inicio**, **Fin** y **Enter**.
+2. En **Mi jornada**, pulsa **Analizar jornada** para generar previas. Abre **Radar** para explorar señales y discrepancias. Busca por equipo o liga, combina filtros y usa **Limpiar** para borrar solo el texto. **Quitar filtros** también restablece competición y señal, y conserva la selección de partidos pendientes.
+3. Revisa el [rendimiento de tus simulaciones](NXTGOL.md). El centro de **Validación** muestra el progreso de la [reserva independiente](training/ENSEMBLE.md) en modo de solo lectura. Las señales del Radar no prueban que un modelo sea más preciso.
+
+## Vista previa de NxtGol
+
+En Windows, instala las [dependencias de Python](#requisitos-e-instalación), Rust estable con Cargo, las herramientas de C++ de Visual Studio, Windows SDK y WebView2. Desde la raíz del repositorio ejecuta en PowerShell:
+
+```powershell
+.\build_exe.ps1 -Preview
+.\dist\preview\NxtGol-Preview.exe
+```
+
+La vista previa usa `%LOCALAPPDATA%\SofaScorePreview\sofascore-gui`, sin actualización automática. El historial y las preferencias de la edición estable quedan en `%LOCALAPPDATA%\sofascore-gui`. Cierra la vista previa antes de volver a compilarla.
+
+El cliente usa Tauri y el motor combina Python, NumPy y Rust. La biblioteca nativa calcula histogramas, distribuciones acumuladas de totales, la matriz de marcadores y los ocho resultados más probables. También acelera el cálculo iterativo de probabilidades en matrices grandes. Si falta una función nativa, el motor conserva la ruta NumPy. Estas optimizaciones buscan reducir el tiempo de cálculo y mantener los mismos resultados.
+
+## Datos y exportación
 
 Programa de línea de comandos y aplicación de escritorio con interfaz web local para extraer datos de partidos de fútbol desde la API interna de SofaScore: calendario por fecha, resultados, estadísticas, alineaciones, incidencias, equipos, torneos, clasificaciones y jugadores.
 
@@ -22,7 +48,7 @@ Para publicar, sincroniza la versión de Python, Tauri e Inno Setup y usa la eti
 
 ## Abrir desde el Explorador de Windows
 
-En la carpeta del proyecto hay un ejecutable listo para usar:
+Después de compilar la edición normal de Windows puedes usar estos archivos en la carpeta del proyecto:
 
 - **`NxtGol.exe`** — doble clic para abrir la interfaz web local. No necesita tener Python instalado.
 - **`Iniciar NxtGol.cmd`** — abre `NxtGol.exe` si existe, usa `SofaScore.exe` si conservas el portable anterior y, si falta un ejecutable, inicia el programa desde el código fuente.
