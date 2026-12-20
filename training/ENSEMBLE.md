@@ -49,6 +49,16 @@ Se agregan por equipo y posición los titulares, suplentes y ausentes, con cober
 
 La observación tardía nunca sustituye las variables originales ni modifica la predicción evaluada. El entrenamiento no consume la reserva abierta. Tras su cierre, cualquier modelo ajustado con estos datos necesitará otra reserva posterior.
 
+### Aprendizaje al cerrar la reserva
+
+La tarea de captura espera al cierre de la cohorte y al final de su última jornada UTC. Registra en una transacción los identificadores elegibles, descartados y utilizados, la fecha de cierre y la huella del modelo. La hora de verificación del marcador se conserva en `verified_at`. Las filas sin hora de verificación o sin vector inicial no pueden alimentar el ajuste. Se exige que al menos el 95 % de los pares evaluados conserve estas entradas. Si la cobertura es insuficiente queda constancia en `learning` y no se genera ningún modelo.
+
+El candidato de laboratorio reproduce primero las predicciones originales. Conserva componentes y pesos, retira el ajuste anterior y estima temperatura y sesgos sobre la mezcla sin calibrar. Las primeras dos terceras partes de las observaciones se destinan al ajuste, desplazando el día completo del corte al bloque de confianza. Se necesitan 60 observaciones de ajuste con ocho por clase y 30 de confianza. Los resultados de la reserva cerrada nunca validan este candidato.
+
+Para la reserva predeterminada, las tareas existentes pueden iniciar una segunda evaluación en `training/data/prospective_adaptive.next.db`. Quedan fuera todos los identificadores de la reserva inicial y las jornadas hasta la fecha UTC de aprendizaje inclusive. El informe `python -m training.prospective` muestra `learning` y, al iniciar esa evaluación, `next`. La sucesión automática se limita a esta segunda reserva y depende de la vigencia de las tareas. La segunda evaluación vuelve a comparar con la 2.1.2. No atribuye una mejora al nuevo calibrador frente al anterior por comparar porcentajes de distintas jornadas.
+
+Para inspeccionar el artefacto tras el cierre se puede usar `python -m training.progressive --export dist/experimental/recalibrado.json`. La exportación comprueba la huella y requiere una ruta libre. No reemplaza el motor vigente ni autoriza una publicación.
+
 ## Ejecución
 
 Actualizar primero los ficheros JSONL de clubes y alineaciones con los colectores de [datos](data/README.md). Desde la raíz del repositorio, con uv disponible, se puede ejecutar una revisión semanal mientras el proceso siga abierto.
