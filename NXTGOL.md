@@ -27,6 +27,8 @@ Cada par de versiones se evalúa por separado. Se guarda la base simultánea al 
 
 La diferencia de acierto y el sesgo de empates se expresan en puntos porcentuales. El intervalo del 95 % para la diferencia de acierto se estima con 2.000 remuestreos de días UTC completos, desde 30 partidos verificados en 10 días distintos. Estos mínimos permiten mostrar incertidumbre. Para promover un modelo se aplican los criterios independientes de entrenamiento.
 
+En **Desglose 1X2**, compara la probabilidad media de cada resultado con su frecuencia real en los mismos partidos. Un empate puede tener una probabilidad del 30 % y no ser el favorito. «Sin elecciones» significa que el motor nunca eligió ese signo como primera opción. La tabla excluye partidos pendientes y separa cada par de versiones.
+
 ## Continuidad
 
 La aplicación conserva el identificador de Windows y la carpeta de perfil histórica. La vista experimental aislada usa el subdirectorio SofaScorePreview del directorio local de aplicaciones. El servicio guarda hasta 60 selecciones de jornada y recupera análisis locales si se interrumpe la conexión. Las instantáneas diarias de SQLite se conservan en la subcarpeta backups del perfil durante siete días de uso. Contienen el historial local y deben protegerse como la base original. Borrar el historial activo no elimina las copias anteriores.

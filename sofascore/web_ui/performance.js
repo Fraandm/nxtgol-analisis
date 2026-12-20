@@ -196,6 +196,24 @@ const performancePanel = (() => {
       "<p>Acierto según el lado más probable de la línea. Se excluyen los resultados iguales al umbral.</p>");
   }
 
+  function outcomeBreakdown(group) {
+    if (!group.verified || group.outcomes?.length !== 3) return "";
+    const labels = ["Local", "Empate", "Visitante"];
+    const rows = group.outcomes.flatMap((outcome,i) =>
+      ["base","candidate"].map(model => {
+        const data = outcome[model];
+        return [labels[i], model === "base" ? "Base" : "Candidato",
+          `${outcome.observed} de ${group.verified} · ${pct(outcome.observed/group.verified,1)}`,
+          pct(data.probability,1), fmt(data.bias*100,2)+" pp",
+          data.picks ? `${data.hits} de ${data.picks}` : "Sin elecciones"];
+      }));
+    return `<details><summary>Desglose 1X2 · Probabilidades y favoritos</summary>
+      <p>El sesgo compara la probabilidad media con la frecuencia observada. Un valor positivo indica sobreestimación en estos partidos.</p>
+      ${table(["Resultado","Motor","Observado","Prob. media","Sesgo","Aciertos como favorito"],rows)}
+      <p>La última columna cuenta aciertos solo cuando el motor dio a ese resultado la probabilidad más alta. En caso de igualdad se sigue el orden 1, X, 2.</p>
+    </details>`;
+  }
+
   function prospective(groups) {
     if(!Array.isArray(groups)||!groups.length) return "";
     const number=(v,d=4)=>Number.isFinite(v)?fmt(v,d):"—";
@@ -218,6 +236,7 @@ const performancePanel = (() => {
           ["Brier",number(g.base?.brier),number(g.candidate?.brier),number(g.delta?.brier)],
           ["Pérdida logarítmica",number(g.base?.log_loss),number(g.candidate?.log_loss),number(g.delta?.log_loss)],
           ["Sesgo de empates",points(g.base?.draw_bias),points(g.candidate?.draw_bias),points(g.delta?.draw_bias)]])}
+        ${outcomeBreakdown(g)}
         <p>${g.accuracy_delta_ci95?`Intervalo del 95 % para la diferencia de acierto de ${points(g.accuracy_delta_ci95[0])} a ${points(g.accuracy_delta_ci95[1])}, con remuestreo por día UTC.`:"Se necesitan ambos mínimos. Alcanzarlos no cambia el motor principal."}</p></article>`).join("")}
       <p>La diferencia se calcula restando la base al candidato. «pp» indica puntos porcentuales. Un Brier y una pérdida menores son mejores. Un sesgo positivo indica que se sobreestiman los empates.</p></section>`;
   }
