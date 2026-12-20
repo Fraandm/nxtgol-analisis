@@ -26,6 +26,8 @@ La vista previa usa `%LOCALAPPDATA%\SofaScorePreview\sofascore-gui`, sin actuali
 
 El cliente usa Tauri y el motor combina Python, NumPy y Rust. La biblioteca nativa calcula histogramas, distribuciones acumuladas de totales, la matriz de marcadores y los ocho resultados más probables. También acelera el cálculo iterativo de probabilidades en matrices grandes. Si falta una función nativa, el motor conserva la ruta NumPy. Estas optimizaciones buscan reducir el tiempo de cálculo y mantener los mismos resultados.
 
+La vista previa también usa Rust para la distribución condicional de goles y las sumas de los mercados 1X2, márgenes, ambos marcan, porterías a cero y líneas de goles. El redondeo final se mantiene en Python. **Analizar jornada** distribuye los partidos con Rayon entre un máximo de tres trabajadores. Al cancelar, terminan los partidos ya iniciados. Si el módulo paralelo no está disponible, se utiliza el grupo de hilos de Python.
+
 ## Datos y exportación
 
 Programa de línea de comandos y aplicación de escritorio con interfaz web local para extraer datos de partidos de fútbol desde la API interna de SofaScore: calendario por fecha, resultados, estadísticas, alineaciones, incidencias, equipos, torneos, clasificaciones y jugadores.
