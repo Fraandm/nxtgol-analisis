@@ -99,7 +99,10 @@ def details(analysis, summary=None):
         alt = summary.get("ensemble") or {}
         info.update(winner=summary.get("probabilities",{}).get("winner"),
                     confidence=alt.get("confidence"), quality=alt.get("quality") if alt.get("models") else None,
-                    candidate=alt.get("winner"), agreement=alt.get("agreement"), models=alt.get("models"),
+                    candidate=alt.get("winner") if alt.get("models") else None,
+                    agreement=alt.get("agreement"), models=alt.get("models"),
+                    timestamp=(summary.get("meta") or {}).get("generated_at"),
+                    over25=summary.get("probabilities",{}).get("over_under",{}).get("goals",{}).get("2.5",{}).get("over"),
                     totals=summary.get("totals",{}).get("mean",{}))
     return info
 
@@ -109,20 +112,30 @@ def cards(store, ids):
         return {}
     result = {}
     with store._connection() as db:
-        for mid in ids:
-            row = db.execute("SELECT payload FROM analyses WHERE match_id=? ORDER BY id DESC LIMIT 1",(mid,)).fetchone()
-            if row:
-                result[mid] = details(json.loads(row[0]))
-            row = db.execute("SELECT payload FROM scouting WHERE match_id=?", (mid,)).fetchone()
-            if row:
-                result[mid] = {**json.loads(row[0]), **result.get(mid,{})}
+        for start in range(0, len(ids), 400):
+            chunk = ids[start:start+400]
+            marks = ",".join("?" for _ in chunk)
+            for mid, payload in db.execute(f"SELECT match_id,payload FROM scouting WHERE match_id IN ({marks})", chunk):
+                result[mid] = json.loads(payload)
+            for mid, payload in db.execute(f"""SELECT match_id,payload FROM analyses WHERE id IN
+                    (SELECT MAX(id) FROM analyses WHERE match_id IN ({marks}) GROUP BY match_id)""", chunk):
+                result[mid] = {**result.get(mid,{}), **details(json.loads(payload))}
     return result
 
 
 def save_card(store, mid, value):
     if store:
         with store._write_lock, store._connection() as db:
+            row = db.execute("SELECT payload FROM scouting WHERE match_id=?", (mid,)).fetchone()
+            if row:
+                old = json.loads(row[0])
+                if isinstance(old.get("winner"), dict):
+                    if old.get("timestamp") and old["timestamp"] == value.get("timestamp"):
+                        value["previous"] = old.get("previous")
+                    else:
+                        value["previous"] = {"winner":old["winner"], "timestamp":old.get("timestamp")}
             db.execute("INSERT OR REPLACE INTO scouting VALUES(?,?)",(mid,json.dumps(value)))
+    return value
 
 
 def batch(service, ids, report, stop):
@@ -131,7 +144,7 @@ def batch(service, ids, report, stop):
             return None
         result = service.simulate(mid, iterations=2000, seed=42)
         analysis = service.analysis_cached(mid) or {}
-        return details(analysis, result["summary"])
+        return result.get("card") or details(analysis, result["summary"])
 
     items, errors = {}, {}
     with ThreadPoolExecutor(max_workers=3, thread_name_prefix="jornada") as pool:
