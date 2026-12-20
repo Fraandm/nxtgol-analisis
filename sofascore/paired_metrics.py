@@ -53,6 +53,28 @@ def _accuracy_interval(days, verified):
     return [estimates[int(q * (len(estimates) - 1))] for q in (0.025, 0.975)]
 
 
+def _outcome_breakdown(verified_rows):
+    """Separate probability mass from top picks on the same verified fixtures."""
+    if not verified_rows:
+        return []
+    result = []
+    for index in range(3):
+        observed = sum(row[2] == index for row in verified_rows)
+        entry = dict(observed=observed)
+        for label, column in (("base", 3), ("candidate", 4)):
+            probabilities = [row[column] for row in verified_rows]
+            picks = [p.index(max(p)) == index for p in probabilities]
+            expected = mean(p[index] for p in probabilities)
+            entry[label] = dict(
+                probability=expected,
+                bias=expected - observed / len(verified_rows),
+                picks=sum(picks),
+                hits=sum(pick and row[2] == index for pick, row in zip(picks, verified_rows)),
+            )
+        result.append(entry)
+    return result
+
+
 def summarize(items):
     """Summarize only fixtures with both forecasts for each ordered version pair."""
     pairs = defaultdict(dict)
@@ -84,9 +106,8 @@ def summarize(items):
     for (base_version, version), fixtures in sorted(pairs.items()):
         base_scores, candidate_scores = [], []
         days = defaultdict(list)
-        for _, day, outcome, base, candidate in fixtures.values():
-            if outcome is None:
-                continue
+        verified_rows = [row for row in fixtures.values() if row[2] is not None]
+        for _, day, outcome, base, candidate in verified_rows:
             base_scores.append(_evaluate(base, outcome))
             candidate_scores.append(_evaluate(candidate, outcome))
             days[day].append(candidate_scores[-1][0] - base_scores[-1][0])
@@ -97,6 +118,7 @@ def summarize(items):
         result.append(dict(
             base_version=base_version, version=version, total=len(fixtures),
             verified=verified, pending=len(fixtures) - verified, verified_days=len(days),
+            outcomes=_outcome_breakdown(verified_rows),
             base=base, candidate=candidate,
             delta={key: candidate[key] - base[key] if verified else None for key in _METRICS},
             accuracy_delta_ci95=_accuracy_interval(days, verified),

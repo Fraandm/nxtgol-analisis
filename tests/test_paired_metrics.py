@@ -17,6 +17,22 @@ def item(match_id, day=0, score=(2, 1), base_version="b1", version="c1"):
 
 
 class PairedMetricsTests(unittest.TestCase):
+    def test_probability_bias_is_distinct_from_favorite_frequency(self):
+        row = item(1, score=(1, 1))
+        row["versions"][1]["p"] = [.1, .7, .2]
+        group, = summarize([row, row, item(2), item(3, score=None)])
+        home, draw, away = group["outcomes"]
+        self.assertEqual([home["observed"], draw["observed"], away["observed"]], [1, 1, 0])
+        self.assertEqual(draw["base"]["picks"], 0)
+        self.assertAlmostEqual(draw["base"]["bias"], -.2)
+        self.assertEqual(draw["candidate"]["hits"], 1)
+        self.assertAlmostEqual(draw["candidate"]["probability"], .5)
+        for model in ("base", "candidate"):
+            self.assertAlmostEqual(draw[model]["bias"], group[model]["draw_bias"])
+            self.assertEqual(sum(r[model]["picks"] for r in group["outcomes"]), 2)
+            self.assertEqual(sum(r[model]["hits"] for r in group["outcomes"]), 2 * group[model]["accuracy"])
+        self.assertEqual(summarize([item(4, score=None)])[0]["outcomes"], [])
+
     def test_metrics_use_the_embedded_base_and_only_shared_fixtures(self):
         row = item(1)
         pending = item(2, score=None)
