@@ -9,6 +9,12 @@ from sofascore.client import ClientConfig, SofaScoreClient
 from sofascore.extractor import SofaScoreExtractor
 
 
+class FixtureVoided(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
 class Source:
     def __init__(self, extractor=None):
         self.extractor = extractor or SofaScoreExtractor(
@@ -18,8 +24,10 @@ class Source:
     def schedule(self, day):
         if date.fromisoformat(day).isoformat() != day:
             raise ValueError("La fecha debe ser YYYY-MM-DD")
+        self.failed_tournaments = []
         matches = upcoming.list_upcoming(self.extractor, day, timezone_name="UTC",
-                                         limit=5000, include_live=False)
+                                         limit=5000, include_live=False,
+                                         failed_tournaments=self.failed_tournaments)
         rows = []
         for match in matches:
             tournament = match.get("tournament") or {}
@@ -38,6 +46,9 @@ class Source:
 
     def result(self, match_id):
         match = self.extractor.get_match(int(match_id)).get("match") or {}
+        status = match.get("status_type")
+        if status in ("canceled", "cancelled", "postponed"):
+            raise FixtureVoided("cancelled" if status in ("canceled", "cancelled") else "postponed")
         score = match.get("regulation_score")
         if score is None and match.get("status_code") == 100:
             score = [match.get("home_score"), match.get("away_score")]

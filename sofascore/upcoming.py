@@ -132,6 +132,7 @@ def list_upcoming(
     include_finished: bool = False,
     include_live: bool = True,
     tournament_filter: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    failed_tournaments: Optional[List[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Partidos de un día en Europa, Sudamérica y selecciones.
 
@@ -216,8 +217,11 @@ def list_upcoming(
             try:
                 events.extend(future.result())
             except NotFoundError:
-                pass
+                if failed_tournaments is not None:
+                    failed_tournaments.append(entry["unique_tournament_id"])
             except SofaScoreError as exc:
+                if failed_tournaments is not None:
+                    failed_tournaments.append(entry["unique_tournament_id"])
                 extractor._warn(f'{entry.get("name")}: {exc}')
             if progress:
                 progress(
