@@ -17,6 +17,26 @@ Con las dependencias de entrenamiento, `python -m training.check_strength` compa
 
 Se probaron varias variantes en desarrollo, con un 80 % de las filas anteriores destinado a entrenamiento y el resto a ajuste por fechas. El último bloque reproduce los cortes del exportador para entrenamiento, ajuste y calibración. Hubo 528 victorias visitantes. La detección bajó del 60,04 % al 59,28 %. Fuerza relativa en solitario logró 55,09 % de acierto global y 291/537 elecciones visitantes correctas. El conjunto no lo superó y no se promovió. Frente al titular experimental también se exige no empeorar precisión, F1 ni Brier de visitante. Estos resultados no comparan contra el motor principal 2.1.2.
 
+## Ponderación adaptativa y validación prospectiva
+
+Con `python -m training.check_strength --adaptive` se comparan las tres arquitecturas con las mismas fechas. Los pesos de los seis componentes parten del especialista de cada competición y se ajustan por antecedentes disponibles, señales de plantilla, Elo, descanso, congestión y fuerza reciente. Una alineación sin bajas y con dos valores de mercado idénticos puede confundirse con una alineación desconocida. El calibrador regulariza temperatura y sesgos de empate y visitante. Se ajusta con las primeras jornadas de calibración y se reserva el resto para estimar confianza.
+
+| Comparación retrospectiva | Acierto estático → adaptativo | Brier | Pérdida logarítmica |
+|---|---:|---:|---:|
+| Desarrollo, 4.333 partidos | 51,83 % → 51,72 % | 0,59290 → 0,59311 | 0,99386 → 0,99419 |
+| Histórico, 1.670 partidos | 54,67 % → 54,73 % | 0,57301 → 0,57278 | 0,96705 → 0,96676 |
+
+La opción adaptativa reserva días para calibración también en desarrollo. Se ensayaron distintas variantes. En el último bloque, la precisión visitante subió del 52,08 % al 52,64 %, pero se detectaron 309 de 528 victorias frente a 313. El sesgo de empate pasó de +0,43 a +0,40 puntos. El modelo individual de fuerza relativa mantuvo mejor acierto global. Estos resultados mixtos no justifican sustituir el artefacto vigente.
+
+### Reserva independiente
+
+La captura desde el 22/12/2026 usa el código de simulación y los módulos de la 2.1.2 extraídos de Git en un directorio temporal. Ambos motores reciben el mismo análisis previo. El motor base usa 50.000 iteraciones y semilla 42. El archivo local `training/data/prospective_adaptive.db` contiene una copia del candidato, su SHA-256, la versión de referencia, las huellas del código de inferencia y de cada análisis, los pronósticos y los marcadores verificados. No incluye el historial de la aplicación. Las capturas tempranas pueden carecer de alineaciones. Se registran las competiciones principales devueltas por la agenda y se conserva la primera predicción de cada partido.
+
+- Inicialización única con `python -m training.prospective --model RUTA_JSON`. Para consultar el estado se usa `python -m training.prospective`.
+- `python -m training.prospective --capture --limit 24` verifica marcadores y captura hasta 24 encuentros durante la jornada UTC actual y las tres siguientes. Las reprogramaciones no se puntúan si cambia el inicio. Los resultados pendientes impiden cerrar la cohorte. Revisar incidencias de calendario sin eliminar encuentros por su dificultad.
+- `./training/register_prospective_task.ps1` registra una tarea local de Windows durante 90 días a las 02:15, 08:15, 14:15 y 20:15 locales. Requiere el entorno del proyecto, Git, red y sesión disponible. El comando de registro evita sustituir una tarea existente. Se puede desactivar con `Disable-ScheduledTask -TaskName NxtGol-Prospectiva-Adaptativa`.
+- Al verificar 500 pares se incluye el resto del mismo día UTC. Se exige cobertura de la base para toda la cohorte, al menos diez días y dos competiciones, mejor acierto, Brier y pérdida logarítmica en los pares y en el conjunto con respaldo, sin deterioro de precisión, F1 ni Brier visitante ni de Brier de empate en los pares. Las métricas se mantienen ocultas antes del cierre. El umbral de 500 no demuestra por sí solo una mejora sostenida.
+
 ## Ejecución
 
 Actualizar primero los ficheros JSONL de clubes y alineaciones con los colectores de [datos](data/README.md). Desde la raíz del repositorio, con uv disponible, se puede ejecutar una revisión semanal mientras el proceso siga abierto.
@@ -27,7 +47,7 @@ uv run --no-project --python 3.12 --with catboost --with scikit-learn python -m 
 
 Omitir `--every-days 7` para ejecutar una revisión única. El entrenador procesa los datos locales actualizados, sin iniciar descargas de partidos. El comando de entrenamiento descarga sus dependencias la primera vez. La ejecución dentro de una instalación compilada requiere recompilar tras seleccionar un nuevo artefacto. Para crear una copia experimental separada puede usarse `--output ruta.json`. Conservar su fichero hermano `.validation.json`, que registra la última fecha ya usada para evaluar candidatos.
 
-El primer entrenamiento crea una alternativa de laboratorio. En actualizaciones se reservan al menos 500 partidos posteriores al último corte evaluado. Ningún partido del mismo día aparece en dos particiones. El ajuste de pesos y correcciones por competición se hace en un segundo bloque temporal y la estimación de fiabilidad en un tercero. Solo se reemplaza la alternativa existente con `--promote` cuando aumenta el acierto y bajan tanto Brier como pérdida logarítmica frente al titular experimental y cada componente en la misma reserva. La comparación con el titular usa sus valoraciones Elo congeladas, como en la aplicación. El motor de producción se mantiene separado.
+El primer entrenamiento crea una alternativa de laboratorio. En actualizaciones se reservan al menos 500 partidos posteriores al último corte evaluado. Los cortes respetan días completos. Se congelan las valoraciones Elo durante la evaluación. Superar al titular experimental, la mezcla estática y cada componente en acierto, Brier y pérdida logarítmica, con las salvaguardas de visitante, genera un archivo `ensemble.pending.json`. Para ese candidato se requiere una nueva captura posterior al corte con `python -m training.prospective --model sofascore/models/ensemble.pending.json --database sofascore/models/ensemble.pending.db --capture`. Repetir con la misma base en las jornadas posteriores. La tarea de la reserva inicial solo alimenta su propia base. Al volver a ejecutar el entrenador con `--promote`, se comprueban ambas huellas, el código y la evaluación prospectiva de ese archivo exacto antes de reemplazar el titular experimental. La producción se mantiene separada.
 
 Para registrar una revisión semanal en el Programador de tareas de Windows, ejecutar `./training/register_ensemble_task.ps1 -Day Monday -At 03:00 -Promote`. El disparador usa la hora local del equipo. La tarea valida los archivos locales disponibles.
 
