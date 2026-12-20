@@ -64,7 +64,16 @@ for invalid in [None, [], np.array(1.0), np.ones(4), np.ones((2, 2, 2)),
     assert native.score_summary(invalid, 0, 0) is None
 
 from unittest.mock import patch
-from sofascore import goal_distribution as gd
+from sofascore import goal_distribution as gd, native_markets, native_masses
+from tests.test_goal_distribution import team
+for remaining in (.01, .5, 1.):
+    args = (team(14, .42, .29), remaining, *gd._tempo(12), 8)
+    with patch.object(native_masses, "compute", return_value=None):
+        expected = gd._conditional(*args)
+    with patch.object(native, "mass_stepper", side_effect=AssertionError("fallback")):
+        actual = gd._conditional(*args)
+    np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+assert native_masses.compute(np.array([[1-1e-10]]),np.zeros((1,1)),2.,np.ones(1),0,goals=True) is None
 for shape in [(1,1), (1,7), (8,1), (3,4), (43,38), (75,101)]:
     for x in (rng.random(shape), np.ones(shape), rng.integers(0, 4, shape).astype(float)):
         x /= x.sum()
@@ -77,7 +86,8 @@ for shape in [(1,1), (1,7), (8,1), (3,4), (43,38), (75,101)]:
             np.testing.assert_array_equal(indices, np.argsort(-x.ravel(), kind="stable")[:8])
             args = (x, {"home": home, "away": away}, (0.5, 2.5, 6.5))
             actual = gd.markets(*args)
-            with patch.object(native, "score_summary", return_value=None):
+            assert native_markets.compute(x, home, away, args[2]) is not None
+            with patch.object(native, "score_summary", return_value=None), patch.object(native_markets, "compute", return_value=None):
                 assert actual == gd.markets(*args)
 for value in (np.nan, np.inf, -np.inf):
     assert native.score_summary(np.array([[value]]), 0, 0) is None

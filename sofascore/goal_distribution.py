@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
-from . import native_histogram, native_masses
+from . import native_histogram, native_masses, native_markets
 
 TEMPO = 8.0
 TARGET_CONCENTRATION = 22.0
@@ -108,19 +108,27 @@ def markets(joint, current, lines):
     """Calcular sobre goles reales. Agrupar en 6+ solo al presentar la matriz."""
     h = np.arange(joint.shape[0])[:, None] + current["home"]
     a = np.arange(joint.shape[1])[None, :] + current["away"]
-    masks = (h > a, h == a, h < a)
+    lines = tuple(lines)
+    sums = native_markets.compute(joint, current["home"], current["away"], lines)
+    if sums is None:
+        sums = np.array([
+            *(joint[mask].sum() for mask in (h > a, h == a, h < a, h-a == 1, a-h == 1)),
+            joint[(h > 0) & (a > 0)].sum(),
+            joint[:, a[0] == 0].sum(), joint[h[:, 0] == 0].sum(),
+            *(joint[h+a > line].sum() for line in lines),
+        ])
     # Repartir las diezmilésimas restantes según el residuo de cada opción.
-    raw = np.array([joint[mask].sum() for mask in masks]) * 10000
+    raw = sums[:3] * 10000
     units = np.floor(raw).astype(int)
     units[np.argsort(units - raw)[:10000 - units.sum()]] += 1
     winner = dict(zip(("home", "draw", "away"), (units / 10000).tolist()))
     margins = {}
-    for side, difference in (("home", h-a), ("away", a-h)):
-        one = min(winner[side], round(float(joint[difference == 1].sum()), 4))
+    for side, probability in zip(("home", "away"), sums[3:5]):
+        one = min(winner[side], round(float(probability), 4))
         margins[side] = {"one": one, "two_plus": round(winner[side] - one, 4)}
     over_under = {}
-    for line in lines:
-        over = round(float(joint[h+a > line].sum()), 4)
+    for line, probability in zip(lines, sums[8:]):
+        over = round(float(probability), 4)
         over_under[str(line)] = dict(line=line, over=over, under=round(1-over, 4))
     limit = 6
     summary = native_histogram.score_summary(joint, current["home"], current["away"])
@@ -139,10 +147,10 @@ def markets(joint, current, lines):
     return {
         "winner": winner,
         "win_margins": margins,
-        "btts": round(float(joint[(h > 0) & (a > 0)].sum()), 4),
+        "btts": round(float(sums[5]), 4),
         "clean_sheets": {
-            "home": round(float(joint[:, a[0] == 0].sum()), 4),
-            "away": round(float(joint[h[:, 0] == 0].sum()), 4),
+            "home": round(float(sums[6]), 4),
+            "away": round(float(sums[7]), 4),
         },
         "goals": over_under,
         "scorelines": scores,
