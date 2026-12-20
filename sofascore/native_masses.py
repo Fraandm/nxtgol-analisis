@@ -30,7 +30,19 @@ def _load_event_masses():
     return fn
 
 
-def compute(mass, ratio, r, common, limit):
+@lru_cache(maxsize=1)
+def _load_goal_masses():
+    try:
+        fn = _load_library().goal_masses
+    except AttributeError:
+        return None
+    fn.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                   ctypes.c_size_t, ctypes.c_size_t, ctypes.c_double, ctypes.c_void_p)
+    fn.restype = ctypes.c_size_t
+    return fn
+
+
+def compute(mass, ratio, r, common, limit, *, goals=False):
     """Return the completed PMF, or preserve the inputs for the NumPy path."""
     for array in (mass, ratio, common):
         if (type(array) is not np.ndarray or array.dtype != np.float64
@@ -55,15 +67,19 @@ def compute(mass, ratio, r, common, limit):
         return None
     if not 0 <= limit < _MAX_EVENTS:
         return None
-    calculate = _load_event_masses()
+    if goals and (r is None or limit != 0):
+        return None
+    calculate = _load_goal_masses() if goals else _load_event_masses()
     if calculate is None:
         return None
     working = mass.copy()
-    columns = np.zeros((_MAX_EVENTS, rows), dtype=np.float64)
-    count = calculate(
-        working.ctypes.data, ratio.ctypes.data, common.ctypes.data, rows, width,
-        0.0 if r is None else r, r is None, limit, columns.ctypes.data,
-    )
-    if 0 < count <= _MAX_EVENTS:
+    capacity = 256 if goals else _MAX_EVENTS
+    columns = np.zeros((capacity, rows), dtype=np.float64)
+    buffers = working.ctypes.data, ratio.ctypes.data, common.ctypes.data, rows, width
+    if goals:
+        count = calculate(*buffers, r, columns.ctypes.data)
+    else:
+        count = calculate(*buffers, 0.0 if r is None else r, r is None, limit, columns.ctypes.data)
+    if 0 < count <= capacity:
         return np.ascontiguousarray(columns[:count].T)
     return None

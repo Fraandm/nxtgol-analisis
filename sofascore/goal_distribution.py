@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
-from . import native_histogram
+from . import native_histogram, native_masses
 
 TEMPO = 8.0
 TARGET_CONCENTRATION = 22.0
@@ -56,6 +56,9 @@ def _conditional(block, remaining, tempo, weight, order):
     r = block["dispersion"]["shots"]
     q = mean / (r + mean)
     mass = (1 - q)**r * weights
+    result = native_masses.compute(mass, q, r, weight, 0, goals=True)
+    if result is not None:
+        return result
     advance = native_histogram.mass_stepper(mass, q) if mass.size >= 4096 else None
     columns = []
     cumulative = 0.0

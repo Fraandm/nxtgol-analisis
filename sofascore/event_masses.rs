@@ -2,7 +2,7 @@ const MAX_EVENTS: usize = 2048;
 const COVERAGE: f64 = 1.0 - 1e-7;
 
 // Match the order of NumPy's float64 contiguous pairwise reduction.
-fn pairwise_sum(values: &[f64]) -> f64 {
+pub(crate) fn pairwise_sum(values: &[f64]) -> f64 {
     if values.len() < 8 {
         return values.iter().fold(-0.0, |sum, value| sum + value);
     }
@@ -41,13 +41,58 @@ pub unsafe extern "C" fn event_masses(
     limit: usize,
     output: *mut f64,
 ) -> usize {
+    recurrence(
+        mass, ratio, common, rows, width, dispersion, poisson, limit, output, MAX_EVENTS, COVERAGE,
+    )
+}
+
+/// # Safety
+/// Same buffers as event_masses, except output holds 256 * rows entries.
+#[no_mangle]
+pub unsafe extern "C" fn goal_masses(
+    mass: *mut f64,
+    ratio: *const f64,
+    common: *const f64,
+    rows: usize,
+    width: usize,
+    dispersion: f64,
+    output: *mut f64,
+) -> usize {
+    recurrence(
+        mass,
+        ratio,
+        common,
+        rows,
+        width,
+        dispersion,
+        false,
+        0,
+        output,
+        256,
+        1.0 - 1e-10,
+    )
+}
+
+unsafe fn recurrence(
+    mass: *mut f64,
+    ratio: *const f64,
+    common: *const f64,
+    rows: usize,
+    width: usize,
+    dispersion: f64,
+    poisson: bool,
+    limit: usize,
+    output: *mut f64,
+    capacity: usize,
+    coverage: f64,
+) -> usize {
     if mass.is_null()
         || ratio.is_null()
         || common.is_null()
         || output.is_null()
         || !(1..=512).contains(&rows)
         || !(1..=8192).contains(&width)
-        || limit >= MAX_EVENTS
+        || limit >= capacity
         || (!poisson && (!dispersion.is_finite() || dispersion <= 0.0))
     {
         return 0;
@@ -55,7 +100,7 @@ pub unsafe extern "C" fn event_masses(
     let mass = std::slice::from_raw_parts_mut(mass, rows * width);
     let ratio = std::slice::from_raw_parts(ratio, rows * width);
     let common = std::slice::from_raw_parts(common, rows);
-    let output = std::slice::from_raw_parts_mut(output, MAX_EVENTS * rows);
+    let output = std::slice::from_raw_parts_mut(output, capacity * rows);
     if mass
         .iter()
         .chain(ratio)
@@ -78,10 +123,10 @@ pub unsafe extern "C" fn event_masses(
         }
         if k >= limit {
             // BLAS may sum products in another order. Defer close decisions.
-            if (covered - COVERAGE).abs() < 1e-12 {
+            if (covered - coverage).abs() < 1e-12 {
                 return 0;
             }
-            if covered >= COVERAGE {
+            if covered >= coverage {
                 return k + 1;
             }
         }
