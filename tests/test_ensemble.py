@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,27 @@ class EnsembleTests(unittest.TestCase):
         equal = e.blend(e.components(vector, model)[0], model, "17")
         observed = next(row["delta"] for row in effects if row["label"] == "Diferencia Elo")
         np.testing.assert_allclose(observed, np.array(list(result["winner"].values()))-equal)
+
+    def test_sixth_component_with_zero_padded_legacy_weights(self):
+        original = e.forecast(self.analysis, {})
+        model = json.loads(e.MODEL.read_bytes())
+        model.update(strength_v2=True, linear=[np.zeros((3, 8)).tolist(), [0, 0, 1]])
+        model["mean"].extend([0.] * 3)
+        model["std"].extend([1.] * 3)
+        model["nn"][0][0].extend([[0.] * len(model["nn"][0][0][0])] * 3)
+        for matrix in model["bayes"][:2]:
+            for row in matrix:
+                row.extend([1.] * 3)
+        for blend in [model["global"], *model["leagues"].values()]:
+            blend["weights"] = [v * .8 for v in blend["weights"]] + [.2]
+        with patch.object(e, "_read", return_value=model):
+            new = e.forecast(self.analysis, {})
+        self.assertEqual(new["models"], 6)
+        self.assertEqual(len(new["drivers"]), 10)
+        for name, probs in original["components"].items():
+            np.testing.assert_allclose(new["components"][name], probs)
+        self.assertGreater(new["components"]["Fuerza relativa"][2], .5)
+        self.assertAlmostEqual(sum(new["winner"].values()), 1.)
 
     def test_no_future_outcome(self):
         baseline = e.forecast(self.analysis, {})
@@ -99,6 +121,14 @@ class EnsembleTests(unittest.TestCase):
             self.assertEqual(incumbent[0][18], 150)
             self.assertNotEqual(rows[0][2][18], incumbent[0][18])
             self.assertEqual(last_result, e.day("2026-01-05"))
+            replay, _, extended, _ = load_rows(
+                folder, dict(ratings=dict(A=100, B=-50), strength_v2=True),
+                freeze_from=e.day("2026-01-02"), through=e.day("2026-01-04"))
+            vector = replay[0][2]
+            self.assertEqual(len(vector), 28)
+            self.assertEqual(len(extended[0]), 28)
+            self.assertLess(vector[18], rows[0][2][18])
+            self.assertAlmostEqual(vector[27], vector[25] - vector[26])
 
     def test_nonfinite_artifact_leaves_previous_file_intact(self):
         with tempfile.TemporaryDirectory() as directory:

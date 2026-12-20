@@ -1,13 +1,13 @@
 """Experimental 1X2 ensemble. Runtime requires only NumPy and exported numeric data."""
 import json
 import math
-from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from .normalize import lineup_starters
+from .relative_strength import match_day as day, relative_strength
 
 MODEL = Path(__file__).with_name("models") / "ensemble.json"
 SIDES = ("home", "away")
@@ -15,13 +15,22 @@ LABELS = ("home", "draw", "away")
 NAMES = ("Neuronal", "CatBoost", "Poisson", "Elo", "Bayes")
 
 
-def day(value):
-    try:
-        if isinstance(value, (int, float)):
-            return datetime.fromtimestamp(value, timezone.utc).date().toordinal()
-        return datetime.fromisoformat(str(value)[:10]).date().toordinal()
-    except (ValueError, OSError, OverflowError):
-        return 0
+def strength_features(histories, today, ratings, names):
+    residuals = [relative_strength(rows, today, ratings, ratings.get(name), target_home=home)
+                 for rows, name, home in zip(histories, names, (True, False))]
+    return [*residuals, residuals[0] - residuals[1]]
+
+
+def contrasts(x):
+    """Signed home-minus-away indicators; the intercept learns venue advantage."""
+    diff = x[:, :9] - x[:, 9:18]
+    return np.column_stack((diff[:, 0] - diff[:, 1], (diff[:, 2] - diff[:, 3])/10,
+                            diff[:, 4]/100, diff[:, 5]/7, x[:, 18]/100,
+                            x[:, 19], x[:, 21] - x[:, 20], x[:, 27]))
+
+
+def model_names(model):
+    return NAMES + ("Fuerza relativa",) if "linear" in model else NAMES
 
 
 def form(rows, today, elo):
@@ -97,7 +106,11 @@ def components(x, model):
     mu, var, prior = map(np.asarray, model["bayes"])
     likelihood = -.5*(np.log(var)+(x[:, None, :]-mu)**2/var)
     bayes = softmax(np.log(prior)+likelihood.sum(axis=2)/4)
-    return np.stack([softmax(z), softmax(cat), pois, elo/elo.sum(axis=1)[:, None], bayes], axis=1)
+    forecasts = [softmax(z), softmax(cat), pois, elo/elo.sum(axis=1)[:, None], bayes]
+    if "linear" in model:
+        coefficients, intercept = model["linear"]
+        forecasts.append(softmax(contrasts(x) @ np.asarray(coefficients).T + intercept))
+    return np.stack(forecasts, axis=1)
 
 
 def blend(raw, model, league):
@@ -125,6 +138,8 @@ def sensitivity(vector, model, league, prediction):
         "Titulares y bajas": [19, 20, 21],
         "Fase y clasificación": [22, 23, 24],
     }
+    if model.get("strength_v2"):
+        groups["Forma ajustada por rival y localía"] = [25, 26, 27]
     trials = np.tile(np.asarray(vector, dtype=float), (len(groups), 1))
     reference = np.array(model["mean"], dtype=float).copy()
     # Igualdad de fuerza y ausencia de señales de alineación o clasificación.
@@ -151,14 +166,16 @@ def forecast(analysis, summary):
     elo = model["ratings"]
     teams = analysis.get("teams") or {}
     names = [(match.get(side+"_team") or {}).get("name") for side in SIDES]
-    forms = [form((teams.get(s) or {}).get("matches") or [], today, elo) for s in SIDES]
+    histories = [(teams.get(s) or {}).get("matches") or [] for s in SIDES]
+    forms = [form(rows, today, elo) for rows in histories]
     if min(r[-1] for r in forms) < 3:
         return empty
     gap = elo.get(names[0], 0)-elo.get(names[1], 0)
+    extra = strength_features(histories, today, elo, names) if model.get("strength_v2") else []
     sides = [players(analysis.get("lineups"), s) for s in SIDES]
     stage = importance(match, analysis.get("standings") or {})
     def predict(lineup):
-        x = features(*forms, gap, lineup, stage)
+        x = features(*forms, gap, lineup, stage) + extra
         raw = components(x, model)[0]
         return raw, blend(raw, model, league)
     lineup = lineup_features(*sides)
@@ -190,8 +207,8 @@ def forecast(analysis, summary):
                +.15*all(n in elo for n in names)+.15*all(s["market_value"] for s in sides))
     return dict(winner=dict(zip(LABELS, p.tolist())), confidence=hits/n if n >= 30 else None,
                 quality=quality, agreement=agreement, models=len(raw), calibration_n=n,
-                components=dict(zip(NAMES, raw.tolist())), version=model["version"],
-                drivers=sensitivity(features(*forms, gap, lineup, stage), model, league, p),
+                components=dict(zip(model_names(model), raw.tolist())), version=model["version"],
+                drivers=sensitivity(features(*forms, gap, lineup, stage) + extra, model, league, p),
                 context=dict(players=impact, importance=stage, elo_gap=gap,
                              rest=[r[5] for r in forms], trips_14d=[r[7] for r in forms],
                              matches_14d=[r[6] for r in forms], opponents=[r[4] for r in forms],

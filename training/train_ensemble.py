@@ -1,5 +1,6 @@
 """Reentrenamiento temporal, consolidación por jornada y promoción conservadora."""
 import argparse
+import inspect
 import json
 import tempfile
 import time
@@ -12,11 +13,12 @@ from pathlib import Path
 import numpy as np
 
 from sofascore import ensemble as e
+from training.away_metrics import report as away_report
 
 ROOT = Path(__file__).resolve().parent
 
 
-def load_rows(folder, incumbent=None):
+def load_rows(folder, incumbent=None, *, freeze_from=None, through=None):
     def read(path):
         with path.open(encoding="utf8") as f:
             for line in f:
@@ -30,11 +32,17 @@ def load_rows(folder, incumbent=None):
     rows = []
     incumbent_features = []
     last_result_day = 0
+    frozen = None
     def when(r):
         return e.day(r["date"])
     for day, group in groupby(sorted(matches.values(), key=when), when):
         if not day:
             continue
+        if through and day > through:
+            break
+        if freeze_from and day >= freeze_from and frozen is None:
+            frozen = dict(elo)
+        current = elo if frozen is None else frozen
         games = list(group)
         updates = []
         for r in games:
@@ -50,18 +58,25 @@ def load_rows(folder, incumbent=None):
                          for side, team in zip(e.SIDES, (a, b)) if team in order}
             month = date.fromordinal(day).month
             stage = e.importance({"round": "playoff" if league == 7 and 2 <= month <= 5 else ""}, standings)
-            f = [e.form(histories[t], day, elo) for t in (a, b)]
+            prior = [histories[a], histories[b]]
+            f = [e.form(history, day, current) for history in prior]
             gap = elo[a]-elo[b]
             y = 0 if h > v else 1 if h == v else 2
             if min(z[-1] for z in f) >= 3:
                 lineup = squads.get(r["id"], {})
                 values = e.lineup_features(*(lineup.get(s) or {} for s in e.SIDES))
-                rows.append((day, str(league), e.features(*f, gap, values, stage), y))
+                current_gap = current.get(a, 0) - current.get(b, 0)
+                vector = e.features(*f, current_gap, values, stage)
+                vector += e.strength_features(prior, day, current, (a, b))
+                rows.append((day, str(league), vector, y))
                 if incumbent is not None:
                     ratings = incumbent["ratings"]
                     old_form = [e.form(histories[t], day, ratings) for t in (a, b)]
                     old_gap = ratings.get(a, 0)-ratings.get(b, 0)
-                    incumbent_features.append(e.features(*old_form, old_gap, values, stage))
+                    old_vector = e.features(*old_form, old_gap, values, stage)
+                    if incumbent.get("strength_v2"):
+                        old_vector += e.strength_features(prior, day, ratings, (a, b))
+                    incumbent_features.append(old_vector)
             updates.append((r, table, a, b, h-v, 24*(1-y/2-1/(1+10**(-(gap+55)/400)))))
         for r, table, a, b, diff, delta in updates:
             for t, side, sign in [(a, "home", 1), (b, "away", -1)]:
@@ -93,7 +108,14 @@ def fit(x, y):
                  bayes=[[g.mean(axis=0).tolist() for g in groups],
                         [(g.var(axis=0)+.1*std**2).tolist() for g in groups],
                         [len(g)/len(x) for g in groups]])
+    if x.shape[1] == 28:
+        from sklearn.linear_model import LogisticRegression
+        penalty = {"alpha": 10.} if "alpha" in inspect.signature(LogisticRegression).parameters else {"C": .1}
+        relative = LogisticRegression(**penalty, max_iter=500).fit(e.contrasts(x), y)
+        model.update(strength_v2=True, linear=[relative.coef_.tolist(), relative.intercept_.tolist()])
     raw = e.components(x, model)
+    if "linear" in model:
+        np.testing.assert_allclose(raw[:, -1], relative.predict_proba(e.contrasts(x)), atol=1e-6)
     np.testing.assert_allclose(raw[:, 1], cb.predict_proba(x), atol=1e-6)
     np.testing.assert_allclose(raw[:, 0], nn.predict_proba((x-mu)/std), atol=1e-6)
     return model
@@ -101,7 +123,7 @@ def fit(x, y):
 
 def specialist(raw, y, parent=None):
     target = np.eye(3)[y]
-    weights = np.array(parent["weights"]) if parent else np.ones(5)/5
+    weights = np.array(parent["weights"]) if parent else np.ones(raw.shape[1])/raw.shape[1]
     prior = weights.copy()
     for _ in range(200):
         err = (weights @ raw)-target
@@ -118,7 +140,7 @@ def predict(model, x, leagues):
 
 
 def metrics(p, y):
-    return dict(n=len(y), accuracy=float(np.mean(p.argmax(axis=1)==y)),
+    return dict(n=len(y), away=away_report(y, p), accuracy=float(np.mean(p.argmax(axis=1)==y)),
                 brier=float(np.mean(np.sum((p-np.eye(3)[y])**2, axis=1))),
                 log_loss=float(-np.log(np.maximum(p[np.arange(len(y)), y], 1e-12)).mean()))
 
@@ -144,6 +166,18 @@ def write_json(destination, payload, **options):
         temporary.unlink(missing_ok=True)
 
 
+def fit_blend(x, y, leagues, train, tune):
+    model = fit(x[train], y[train])
+    raw = e.components(x, model)
+    model["global"] = specialist(raw[tune], y[tune])
+    model["leagues"] = {}
+    for league in sorted(set(leagues[tune])):
+        selected = tune & (leagues == league)
+        if selected.sum() >= 50:
+            model["leagues"][league] = specialist(raw[selected], y[selected], model["global"])
+    return model, raw
+
+
 def run(folder, destination, promote):
     old = json.loads(destination.read_bytes()) if destination.exists() else None
     rows, elo, incumbent_features, last_result_day = load_rows(folder, old)
@@ -165,14 +199,10 @@ def run(folder, destination, promote):
     if min(train.sum(), tune.sum(), calibrate.sum()) < 30 or len(set(y[train])) < 3:
         print("Particiones de entrenamiento, ajuste o calibración insuficientes")
         return
-    model = fit(x[train], y[train])
-    raw = e.components(x, model)
-    model["global"] = specialist(raw[tune], y[tune])
-    model["leagues"] = {}
-    for league in sorted(set(leagues[tune])):
-        selected = tune & (leagues == league)
-        if selected.sum() >= 50:
-            model["leagues"][league] = specialist(raw[selected], y[selected], model["global"])
+    # Match deployed inference: no Elo updates during the evaluation window.
+    replay, _, _, _ = load_rows(folder, freeze_from=int(dates[test].min()))
+    x[test] = np.asarray([row[2] for row in replay])[test]
+    model, raw = fit_blend(x, y, leagues, train, tune)
     probs = predict(model, x, leagues)
     bins = defaultdict(lambda: [0, 0])
     for p, t in zip(probs[calibrate], y[calibrate]):
@@ -181,12 +211,16 @@ def run(folder, destination, promote):
         pair[1] += 1
     until = int(dates.max())
     model.update(confidence=bins, ratings=elo, until=last_result_day,
-                 version="ensemble-"+date.fromordinal(until).isoformat())
+                 strength_v2=True, version="ensemble-strength-"+date.fromordinal(until).isoformat())
     candidate = metrics(probs[test], y[test])
-    refs = {name: metrics(raw[test, i], y[test]) for i, name in enumerate(e.NAMES)}
+    refs = {name: metrics(raw[test, i], y[test]) for i, name in enumerate(e.model_names(model))}
     if old:
         refs["incumbent"] = metrics(predict(old, np.asarray(incumbent_features)[test], leagues[test]), y[test])
     passed = all(beats(candidate, reference) for reference in refs.values())
+    if old:
+        away, previous = candidate["away"], refs["incumbent"]["away"]
+        passed = (passed and away["precision"] >= previous["precision"]
+                  and away["f1"] >= previous["f1"] and away["brier"] <= previous["brier"])
     audit = dict(until=until, first_test=date.fromordinal(int(dates[test].min())).isoformat(),
                  candidate=candidate, references=refs, passed=passed, counts=[int(s.sum()) for s in (train,tune,calibrate,test)],
                  leagues=len(model["leagues"]), weights=model["global"]["weights"])
