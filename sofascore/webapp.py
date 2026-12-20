@@ -832,13 +832,14 @@ class WebService:
         meta["model_version"] = __version__
         stored["meta"] = meta
         prediction_id = None
+        card = None
         if self.storage is not None and not analysis.get("offline"):
             try:
                 prediction_id = self.storage.save_prediction(stored, analysis)
             except Exception:
                 prediction_id = None
             try:
-                workspace.save_card(self.storage, match_id, workspace.details(analysis, summary))
+                card = workspace.save_card(self.storage, match_id, workspace.details(analysis, summary))
             except Exception:
                 pass
         match_id_value = _safe_int((summary.get("meta") or {}).get("match_id"))
@@ -853,6 +854,7 @@ class WebService:
             "summary": summary,
             "cached": cached_summary is not None,
             "prediction_id": prediction_id,
+            "card": card,
             "iterations": iterations,
             "seed": seed,
         }
@@ -1397,6 +1399,15 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/layout":
                 self._send_json(workspace.layout(self.service.storage))
                 return
+            if path == "/api/validation":
+                from .validation_status import status
+                self._send_json(status())
+                return
+            if path in ("/api/diagnostics", "/api/session"):
+                from . import maintenance
+                self._send_json(maintenance.inspect_store(self.service.storage)
+                                if path == "/api/diagnostics" else maintenance.session(self.service.storage))
+                return
             if path == "/api/performance":
                 from .paired_metrics import summarize
                 store = self.service.storage
@@ -1511,6 +1522,21 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         self, path: str, query: Dict[str, List[str]], payload: Dict[str, Any]
     ) -> None:
         try:
+            if path == "/api/session":
+                from . import maintenance
+                self._send_json(maintenance.session(self.service.storage, payload))
+                return
+            if path == "/api/restore":
+                from . import maintenance
+                if self.headers.get_content_type() != "application/json" or not self.headers.get("Origin"):
+                    self._error("Solicitud de restauración no válida.", 403)
+                    return
+                result = maintenance.restore(self.service.storage, payload)
+                with self.service._lock:
+                    self.service._analysis_cache.clear()
+                    self.service._last_simulations.clear()
+                self._send_json(result)
+                return
             if path == "/api/scenarios":
                 from . import scenarios
                 self._send_json(scenarios.compare(payload))

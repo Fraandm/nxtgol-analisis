@@ -76,7 +76,9 @@ fn pair(args: &[String], flag: &str, sep: char) -> Option<(f64, f64)> {
 fn desktop(port: u16, args: &[String], smoke: bool) -> tauri::Result<i32> {
     let (w, h) = pair(args, "--size", 'x').unwrap_or((1440., 920.));
     let pos = pair(args, "--position", ',');
-    let suffix = if cfg!(feature = "preview") {
+    let suffix = if cfg!(feature = "preview") && !smoke && env::var_os("NXTGOL_START_RADAR").is_some() {
+        "?preview=1&start=radar"
+    } else if cfg!(feature = "preview") {
         "?preview=1"
     } else {
         ""
@@ -178,6 +180,9 @@ fn run(smoke: bool) -> Result<i32, Box<dyn std::error::Error>> {
     if !smoke {
         if cfg!(feature = "preview") {
             cmd.args(["--port", "0"]);
+            if let Some(root) = env::current_exe()?.ancestors().nth(3) {
+                cmd.env("NXTGOL_VALIDATION_DB", root.join("training/data/prospective_adaptive.db"));
+            }
         } else {
             cmd.env("SOFASCORE_DESKTOP_EXE", env::current_exe()?);
         }

@@ -10,6 +10,13 @@ Para compilar desde PowerShell, ejecuta `.\build_exe.ps1 -Preview`. Genera `dist
 4. Ordena por probabilidad máxima del motor principal o por confianza o cobertura de la alternativa. Selecciona hasta cuatro partidos para comparar las barras 1X2 y sus estadísticas. Usa **Vaciar comparación** para desmarcarlos. Guarda filtros para reutilizarlos. PDF y Excel incluyen las filas visibles y distinguen los campos sin datos.
 5. Usa el icono de ventana de la barra superior para separar una vista. Las ventanas comparten el almacenamiento del perfil y se pueden mover a otros monitores.
 
+## Radar, validación y mantenimiento
+
+- **Radar NxtGol** clasifica las simulaciones guardadas de la jornada. Las tarjetas superiores filtran señales que pueden coincidir en un mismo encuentro. Los umbrales están en **Cómo se calculan las señales**. Un favorito sólido sigue siendo una estimación. **Analizar jornada** conduce a Mi jornada para iniciar el cálculo expresamente. La variación requiere dos simulaciones distintas guardadas desde esta actualización.
+- **Validación** consulta la reserva del proyecto en modo de solo lectura. La vista experimental busca la base en `training/data/prospective_adaptive.db` desde el ejecutable de `dist/preview`. No muestra resultados, aciertos ni probabilidades individuales. Los días y las competiciones de las barras corresponden a pares verificados. La cobertura también incluye las previsiones pendientes. Sin acceso a la base se indica que no está disponible.
+- **Diagnóstico** comprueba SQLite y muestra el motor de histogramas, los recuentos y las copias del perfil actual. Restaurar exige escribir **RESTAURAR** y confirmar. Se crea una copia previa y se reemplazan las tablas de historial en una transacción, conservando las preferencias y la distribución de los paneles. Las copias previas a una restauración se mantienen aparte de la rotación diaria. Cierra otras ventanas y termina los análisis antes de restaurar. Reinicia después de recuperar el historial.
+- Al reabrir la ventana principal se puede recuperar la última vista, fecha y selección. La recuperación no reanuda automáticamente simulaciones interrumpidas. Las tarjetas de favoritos se consultan primero en el almacenamiento local mientras termina de cargar la jornada.
+
 ## Interpretar los datos
 
 - En **Partidos**, al analizar un encuentro aparecen la forma y el radar. Cada eje se normaliza por separado. El mayor valor de un eje no implica necesariamente una ventaja. La forma empieza por el resultado más reciente. Las probabilidades aparecen después de simular. El modo compacto oculta la franja adicional.

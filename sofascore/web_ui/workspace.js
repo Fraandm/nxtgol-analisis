@@ -147,6 +147,7 @@ const desk = (() => {
   }
 
   function render(){
+    if(state.activeView==="radar") return radarPanel.draw();
     if(state.activeView!=="desk") return;
     $("#deskDay").textContent=state.date+" · "+state.matches.length+" partidos";
     $("#deskSummary").textContent=(desk.offline?"Datos guardados sin conexión. ":"")+"El análisis incluye todos los partidos cargados de la fecha, incluso los ocultos por filtros del panel.";
@@ -158,13 +159,29 @@ const desk = (() => {
     $("#deskPanels").innerHTML=prefs.order.filter(k=>!prefs.hidden.includes(k)).map(k=>`<article class="perf-box"><h2>${panels[k]}</h2><div id="desk-${k}">${({interest,compare,games,trends})[k]()}</div></article>`).join("");
   }
 
-  function update(analysis,summary){
+  function update(analysis,summary,saved){
     if(!analysis?.match) return;
     const id=Number(analysis.match.id), e=summary?.ensemble;
     info.set(id,{...info.get(id),form:[analysis.teams?.home?.form,analysis.teams?.away?.form],
       referee:analysis.referee?.name,cards:analysis.referee?.cards_per_match,
-      ...(summary?{winner:summary.probabilities?.winner,totals:summary.totals?.mean,confidence:e?.confidence,quality:e?.models?e.quality:null}:{})});
+      ...(saved || (summary?{winner:summary.probabilities?.winner,totals:summary.totals?.mean,
+        over25:summary.probabilities?.over_under?.goals?.["2.5"]?.over,
+        candidate:e?.models?e.winner:null,agreement:e?.agreement,models:e?.models,
+        confidence:e?.confidence,quality:e?.models?e.quality:null}:{}))});
     renderMatches();render();
+  }
+
+  let hydrated = 0;
+  async function preloadFavorites(){
+    const token=state.dayToken;
+    const ids=state.matches.filter(m=>teamMatchesFavorite(m)).map(m=>m.id);
+    if(!ids.length) return;
+    try {
+      const cards=await post("cards",{ids});
+      if(token!==state.dayToken || hydrated===token) return;
+      for(const [id,c] of Object.entries(cards)) info.set(Number(id),c);
+      renderMatches(); render();
+    } catch(e){console.warn(e)}
   }
 
   async function fetchCards(){
@@ -176,11 +193,13 @@ const desk = (() => {
       try{
         const cards=await post("cards",{ids});
         if(token!==state.dayToken) return;
+        hydrated=token;
         info.clear();
         for(const [id,c] of Object.entries(cards)) info.set(Number(id),c);
         renderMatches();
       }catch(e){console.warn(e)}
     }
+    continuity.changed();
     render();
   }
 
@@ -212,7 +231,8 @@ const desk = (() => {
 
   async function start(){
     bind();
-    const params=new URLSearchParams(location.search), target=params.get("panel");
+    const params=new URLSearchParams(location.search), target=params.get("panel") ||
+      (params.has("preview") && params.get("start")==="radar" ? "radar" : null);
     const pending=api("/api/layout").catch(()=>({}));
     if(/^\d{4}-\d{2}-\d{2}$/.test(params.get("day"))) {state.date=params.get("day");updateDayCaption()}
     const loading=loadDay();
@@ -324,5 +344,5 @@ const desk = (() => {
     render();
   }
 
-  return {start,fetchCards,render,update,confidence,radar,strip,offline:false};
+  return {start,card,preloadFavorites,fetchCards,render,update,confidence,radar,strip,offline:false};
 })();

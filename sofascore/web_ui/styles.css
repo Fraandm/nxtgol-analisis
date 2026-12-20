@@ -5244,6 +5244,11 @@ svg {
 .kpi-value { letter-spacing:-.035em; }
 .mae-table tbody tr:hover { background:var(--accent-soft); }
 #view-performance { padding:24px 24px 40px; }
+.study-view { padding:clamp(14px,2.2vw,30px) clamp(14px,2.2vw,32px) 44px; container-type:inline-size; }
+.study-view > div { max-width:1440px; margin-inline:auto; }
+.sidebar .nav { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
+.sidebar .nav::-webkit-scrollbar { width:4px; }
+.sidebar .nav-item { flex-shrink:0; }
 #view-performance > * { max-width:1440px; margin-inline:auto; }
 .perf-tools,.perf-switch,#perfFilters:not([hidden]),.perf-hero,.perf-bar>div:first-child {
   display:flex; align-items:center; gap:10px; flex-wrap:wrap;

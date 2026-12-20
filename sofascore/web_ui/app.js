@@ -1015,6 +1015,7 @@ async function boot() {
     updateStatusMeta();
     setView("matches", { silent: true });
     await desk.start();
+    await continuity.bind();
     startLiveLoop();
     if(!desk.offline && state.matches.length) setStatus("Listo. Datos de SofaScore cargados.");
   } catch (error) {
@@ -1155,6 +1156,7 @@ async function loadDay({ refresh = false } = {}) {
     state.matches = data.matches || [];
     desk.offline = Boolean(data.offline);
     state.matchesById = new Map(state.matches.map((match) => [match.id, match]));
+    desk.preloadFavorites();
     renderLeagueOptions();
     renderMatches();
     const count = state.matches.length;
@@ -1562,6 +1564,7 @@ function selectMatchObject(match, { autoAnalyze = true } = {}) {
   setDetailBusy(false);
   state.selectedId = match.id;
   state.selectedMatch = match;
+  continuity.changed();
   state.analysis = null;
   state.analysisJob = null;
   state.simulation = null;
@@ -2677,7 +2680,7 @@ async function runSimulation() {
     );
     if (token !== state.simToken) return;
     state.simulation = result.summary;
-    desk.update(state.analysis,result.summary);
+    desk.update(state.analysis,result.summary,result.card);
     state.simJob = null;
     setDetailBusy(false);
     state.simMetric = "goals";
@@ -3796,7 +3799,8 @@ function setView(name, { silent = false } = {}) {
   const searchWrap = $("#matchSearchWrap");
   if (searchWrap) searchWrap.hidden = name !== "matches";
   const dateCluster = $("#dateCluster");
-  if (dateCluster) dateCluster.hidden = name !== "matches" && name !== "live" && name !== "desk";
+  if (dateCluster) dateCluster.hidden = !["matches","live","desk","radar"].includes(name);
+  continuity.changed();
   if (silent) return;
   const view = $(`#view-${name}`);
   if (view) view.scrollTop = 0;
@@ -3808,6 +3812,12 @@ function setView(name, { silent = false } = {}) {
     refreshLive({ silent: true });
   } else if (name === "desk") {
     desk.render();
+  } else if (name === "radar") {
+    radarPanel.load();
+  } else if (name === "validation") {
+    validationPanel.load();
+  } else if (name === "diagnostics") {
+    diagnosticsPanel.load();
   } else if (name === "performance") {
     loadPerformance();
   } else if (name === "journal") {
@@ -3883,7 +3893,9 @@ function bindEvents() {
   $("#refreshButton")?.addEventListener("click", () => {
     if (state.activeView === "matches") loadDay({ refresh: true });
     else if (state.activeView === "live") refreshLive();
-    else if (state.activeView === "desk") loadDay({refresh:true});
+    else if (["desk","radar"].includes(state.activeView)) loadDay({refresh:true});
+    else if (state.activeView === "validation") validationPanel.load();
+    else if (state.activeView === "diagnostics") diagnosticsPanel.load();
     else if (state.activeView === "performance") loadPerformance();
     else if (state.activeView === "journal") refreshJournal();
     else if (state.activeView === "explorer") loadExplorer();

@@ -11,6 +11,9 @@
   <link rel="stylesheet" href="/live_insights.css">
   <link rel="stylesheet" href="/performance.css">
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/radar.css">
+  <link rel="stylesheet" href="/validation.css">
+  <link rel="stylesheet" href="/diagnostics.css">
   <link rel="stylesheet" href="/trends.css">
 </head>
 <body>
@@ -46,6 +49,9 @@
         <button class="nav-item" data-view="desk" type="button">
           <span class="nav-icon" data-icon="star" aria-hidden="true"></span><span>Mi jornada</span>
         </button>
+        <button class="nav-item" data-view="radar" type="button">
+          <span class="nav-icon" data-icon="target" aria-hidden="true"></span><span>Radar NxtGol</span>
+        </button>
         <button class="nav-item is-active" data-view="matches" type="button" aria-current="page">
           <span class="nav-icon" data-icon="ball" aria-hidden="true"></span>
           <span>Partidos</span>
@@ -63,6 +69,9 @@
         <button class="nav-item" data-view="performance" type="button">
           <span class="nav-icon" data-icon="chart" aria-hidden="true"></span><span>Rendimiento</span>
         </button>
+        <button class="nav-item" data-view="validation" type="button">
+          <span class="nav-icon" data-icon="shield" aria-hidden="true"></span><span>Validación</span>
+        </button>
         <button class="nav-item" data-view="previews" type="button">
           <span class="nav-icon" data-icon="file" aria-hidden="true"></span>
           <span>Estudio de previas</span>
@@ -74,6 +83,9 @@
         <button class="nav-item" data-view="model" type="button">
           <span class="nav-icon" data-icon="brain" aria-hidden="true"></span>
           <span>Modelo</span>
+        </button>
+        <button class="nav-item" data-view="diagnostics" type="button">
+          <span class="nav-icon" data-icon="sliders" aria-hidden="true"></span><span>Diagnóstico</span>
         </button>
       </nav>
 
@@ -330,6 +342,9 @@
         </div>
       </section>
 
+      <section class="view study-view" id="view-radar"><div id="radarContent"></div></section>
+      <section class="view study-view" id="view-validation"><div id="validationContent" aria-live="polite"></div></section>
+      <section class="view study-view" id="view-diagnostics"><div id="diagnosticsContent"></div></section>
       <section class="view" id="view-performance">
         <div class="page-head">
           <div><p class="eyebrow">Laboratorio de pronósticos</p><h1>Centro de rendimiento</h1>
@@ -496,5 +511,9 @@
   <script src="/live_insights.js"></script>
   <script src="/trends.js"></script>
   <script src="/workspace.js"></script>
+  <script src="/radar.js"></script>
+  <script src="/validation.js"></script>
+  <script src="/diagnostics.js"></script>
+  <script src="/continuity.js"></script>
 </body>
 </html>
