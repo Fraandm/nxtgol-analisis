@@ -1,0 +1,25 @@
+.diag-view header { margin-bottom:20px; }
+.diag-view header h2 { margin:5px 0; }
+.diag-view header p,.diag-section p,.diag-backup p { color:var(--muted); line-height:1.5; }
+.diag-eyebrow { color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.1em; }
+.diag-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px; }
+.diag-cards article,.diag-section,.diag-empty { background:var(--surface-solid); border:1px solid var(--border); border-radius:16px; padding:20px; }
+.diag-cards span { display:block; color:var(--muted); font-size:13px; }
+.diag-cards strong { display:block; margin-top:9px; font-size:19px; overflow-wrap:anywhere; }
+.diag-section { margin-top:12px; }
+.diag-section h3 { margin:0 0 12px; }
+.diag-backup { display:flex; align-items:center; justify-content:space-between; gap:16px; border-top:1px solid var(--border); padding:14px 0; }
+.diag-backup strong { overflow-wrap:anywhere; }
+.diag-backup p { margin:5px 0 0; font-size:13px; }
+.diag-warning { border-color:var(--warn); }
+.diag-view button,.diag-view input { background:var(--surface-2); border:1px solid var(--border-strong); color:var(--text); padding:10px 16px; border-radius:10px; font:inherit; }
+.diag-view button { cursor:pointer; color:var(--accent); font-weight:650; }
+.diag-view button:hover { border-color:var(--accent); background:var(--accent-soft); }
+.diag-view button:disabled { opacity:.5; cursor:not-allowed; }
+.diag-view #diagRestore { color:var(--warn); }
+.diag-cards article { background:linear-gradient(140deg,var(--accent-soft),transparent 85%),var(--surface-solid); }
+.diag-warning label { display:block; margin:16px 0 8px; font-weight:600; }
+.diag-warning input { max-width:100%; }
+.diag-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.diag-message { border:1px solid var(--border); border-radius:12px; padding:14px; }
+@media (max-width:600px) { .diag-cards article,.diag-section { padding:16px; } .diag-backup { align-items:flex-start; flex-direction:column; } }
