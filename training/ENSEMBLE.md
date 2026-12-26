@@ -64,6 +64,20 @@ Se agregan por equipo y posición los titulares, suplentes y ausentes, con cober
 
 La observación tardía nunca sustituye las variables originales ni modifica la predicción evaluada. El entrenamiento no consume la reserva abierta. Tras su cierre, cualquier modelo ajustado con estos datos necesitará otra reserva posterior.
 
+### Candidato contextual aislado
+
+`training.context_candidate` trabaja exclusivamente con un manifiesto de aprendizaje ya cerrado. No se importa desde la aplicación ni las tareas de captura. Para generar un artefacto local de desarrollo después del cierre:
+
+```powershell
+python -m training.context_candidate --database training/data/prospective_adaptive.db --output "$env:TEMP\nxtgol-context-development.json"
+```
+
+El comando abre SQLite en modo de solo lectura y rechaza sobrescribir archivos. Comprueba la identidad del modelo, la composición de la cohorte, al menos 500 pares y el mínimo del 95 % de entradas iniciales verificadas. Reproduce las probabilidades originales. Elige una sola captura por partido, la tardía si está entre 5 y 75 minutos antes del inicio y después de la previa inicial, o la inicial en su ausencia. Tanto el control como el candidato reciben esa misma información.
+
+La corrección multinomial regularizada se aplica sobre las probabilidades del motor adaptativo. Incluye diferencias en valoración de titulares y peso de bajas por posición, descanso, partidos y visitas en 14 días. Cada diferencia tiene un indicador de disponibilidad. Los valores de titulares requieren dos onces confirmados y completamente valorados. Sin variables disponibles se mantiene la distribución de referencia. La corrección máxima por clase en escala logarítmica es 0,25.
+
+El diagnóstico usa un corte por día UTC al llegar a dos tercios de las filas. Solo se ajusta con resultados verificados antes de ese corte. Después se reajusta sobre el conjunto de desarrollo cerrado para una futura prueba. El diagnóstico interno no acredita una mejora independiente. El artefacto `development_only` no se promueve ni sustituye al candidato de recalibración. Para evaluarlo se necesita otra cohorte de al menos 500 partidos nuevos y controles simultáneos con la misma información y cobertura.
+
 ### Aprendizaje al cerrar la reserva
 
 La tarea de captura espera al cierre de la cohorte y al final de su última jornada UTC. Registra en una transacción los identificadores elegibles, descartados y utilizados, la fecha de cierre y la huella del modelo. La hora de verificación del marcador se conserva en `verified_at`. Las filas sin hora de verificación o sin vector inicial no pueden alimentar el ajuste. Se exige que al menos el 95 % de los pares evaluados conserve estas entradas. Si la cobertura es insuficiente queda constancia en `learning` y no se genera ningún modelo.
