@@ -57,7 +57,7 @@ def save(db, event, phase, observed, payload):
               phase, observed, observed)).rowcount == 1
 
 
-def late_cycle(db, source, model, limit):
+def late_cycle(db, source, model, limit, *, baseline=None):
     """One independent snapshot 5–75 minutes before kickoff. Never revise a pick."""
     now = time.time()
     pending = db.execute("""
@@ -81,6 +81,13 @@ def late_cycle(db, source, model, limit):
             if not (analysis.get("lineups") or {}).get("confirmed") and kickoff-time.time() > 1800:
                 continue
             payload = describe(analysis, model)
+            if "context_trial" in model:
+                from training.context_scoring import attach
+                from training.prospective import vector
+                summary = baseline.simulate_match(analysis, iterations=50000, seed=42)
+                if not e.forecast(analysis, summary, model=model)["models"]:
+                    continue
+                attach(payload, analysis, model, vector(summary["probabilities"]["winner"]))
             with db:
                 save(db, event, "late", time.time(), payload)
         except (NetworkError, NotFoundError, ValueError, TypeError, KeyError) as exc:

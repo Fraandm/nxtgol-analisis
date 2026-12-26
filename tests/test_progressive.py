@@ -62,6 +62,46 @@ class ProgressiveTests(unittest.TestCase):
         self.close()
         self.assertIsNone(self.db.execute("SELECT * FROM learning").fetchone())
 
+    def test_third_cohort_is_disjoint_and_does_not_retrain_on_restart(self):
+        from training import context_trial
+        first = self.db
+        second, trial = sqlite3.connect(":memory:"), sqlite3.connect(":memory:")
+        self.addCleanup(second.close)
+        self.addCleanup(trial.close)
+        self.seed(500)
+        with first:
+            first.execute("DELETE FROM prematch_context WHERE phase='late'")
+        self.close()
+        child = progressive.successor(first, second)
+        self.db = second
+        self.start += 20*86400
+        self.now += 20*86400
+        self.probs = ensemble.combine(ensemble.components(self.x, child), self.x,
+                                      np.resize(["0","1"],120), child).tolist()
+        self.seed(500)
+        with second:
+            for table in ("fixtures", "predictions", "results", "verified_at", "prematch_context"):
+                second.execute(f"UPDATE {table} SET id=id+500")
+        now = self.now + 86400
+        utc_day = context_trial._utc_day
+        with patch("training.context_trial._utc_day", side_effect=lambda t=None: utc_day(t or now)), \
+             patch("training.context_candidate.time.time", return_value=now):
+            with self.assertRaisesRegex(ValueError, "abierta"):
+                context_trial.freeze(first, second, trial)
+            self.close()
+            model = context_trial.freeze(first, second, trial)
+            self.assertEqual(model["until"], utc_day(now))
+            self.assertEqual(trial.execute("SELECT count(*) FROM previous_fixtures").fetchone()[0], 1000)
+            with patch("training.context_candidate.develop", side_effect=AssertionError("refit")):
+                self.assertEqual(context_trial.freeze(first, second, trial), model)
+            with patch("training.context_trial._inference_digest", return_value="changed"):
+                with self.assertRaisesRegex(ValueError, "inferencia"):
+                    prospective.report(trial)
+            with trial:
+                trial.execute("DELETE FROM previous_fixtures WHERE id=44")
+            with self.assertRaisesRegex(ValueError, "otro ensayo"):
+                context_trial.freeze(first, second, trial)
+
     def test_context_training_never_reads_open_results(self):
         from training.context_candidate import develop
         self.seed(500)

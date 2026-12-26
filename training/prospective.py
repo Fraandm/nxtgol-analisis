@@ -87,6 +87,8 @@ def approved(candidate, database=DATABASE):
             return False
         if db.execute("SELECT digest FROM runtime").fetchone() != (inference_digest(),):
             return False
+        if "context_trial" in json.loads(protocol[2]):
+            return False  # Shadow evidence is never an installable ensemble.
         return report(db)["passed"]
 
 
@@ -134,6 +136,9 @@ def record(db, source, baseline, model, event, kickoff):
     candidate = vector(prediction["winner"]) if prediction["models"] else None
     try:
         payload = prematch_context.describe(analysis, model, candidate)
+        if "context_trial" in model and candidate:
+            from training.context_scoring import attach
+            candidate = attach(payload, analysis, model, base)
         if candidate and model.get("calibration_control"):
             league = str((match.get("tournament") or {}).get("id"))
             payload["control"] = calibration_control(model, payload, league)
@@ -141,6 +146,8 @@ def record(db, source, baseline, model, event, kickoff):
     except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
         # A diagnostic failure must never remove a valid prediction from the cohort.
         payload = {"schema": 1, "error": type(exc).__name__}
+        if "context_trial" in model:
+            candidate = None
     created = time.time()
     if created >= kickoff:
         return False
@@ -244,6 +251,15 @@ def cohort_diagnostics(cohort, leagues):
 
 def report(db):
     rows = eligible_rows(db)
+    model = json.loads(db.execute("SELECT model FROM protocol").fetchone()[0])
+    controls = None
+    if "context_trial" in model:
+        from training.context_trial import validate
+        from training.context_scoring import select
+        validate(model)
+        if db.execute("SELECT digest FROM runtime").fetchone() != (inference_digest(),):
+            raise ValueError("Cambió el código de inferencia de la reserva")
+        rows, controls = select(db, rows)
     exclusions = dict(db.execute("SELECT reason,count(*) FROM voided GROUP BY reason"))
     leagues_by_id = dict(db.execute("SELECT id,league FROM fixtures"))
     scored = [r for r in rows if r[2] and r[4] is not None]
@@ -316,7 +332,18 @@ def report(db):
                   and candidate["away"]["f1"] >= base["away"]["f1"]
                   and candidate["away"]["brier"] <= base["away"]["brier"]
                   and candidate["draw_brier"] <= base["draw_brier"])
-    control = json.loads(db.execute("SELECT model FROM protocol").fetchone()[0]).get("calibration_control")
+    if controls is not None:
+        previous = metrics(np.asarray([controls[r[0]][1] for r in common]), y)
+        result["contextual"] = dict(control=previous,
+            late=sum(controls[r[0]][0] == "late" for r in common),
+            passed=beats(candidate, previous)
+            and candidate["away"]["precision"] >= previous["away"]["precision"]
+            and candidate["away"]["f1"] >= previous["away"]["f1"]
+            and candidate["away"]["brier"] <= previous["away"]["brier"]
+            and candidate["draw_brier"] <= previous["draw_brier"])
+        result["passed"] = (result["passed"] and result["contextual"]["passed"]
+                            and len(common) == len(cohort))
+    control = model.get("calibration_control")
     if control:
         comparison = compare_calibration(db, common, y, candidate, control["parent"])
         result["recalibration"] = comparison
@@ -328,6 +355,8 @@ def cycle(db, source, model, limit):
     if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
         raise ValueError("Cambió el código de inferencia de la reserva")
     if "cohort" in report(db):
+        if "context_trial" in model:
+            return
         from training.progressive import close
         close(db)
         return
@@ -335,6 +364,8 @@ def cycle(db, source, model, limit):
     verify(db, source, time.time())
     progress = report(db)
     if "cohort" in progress:
+        if "context_trial" in model:
+            return
         from training.progressive import close
         close(db)
         return
@@ -352,6 +383,8 @@ def cycle(db, source, model, limit):
             except (NetworkError, NotFoundError):
                 register(db, [], time.time(), day=day, failures=["schedule"])
                 continue
+            if "context_trial" in model:
+                fixtures = [f for f in fixtures if ensemble.day(f["kickoff"]) > model["until"]]
             register(db, fixtures, time.time(), day=day, failures=source.failed_tournaments)
     pending = db.execute("""
         SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
@@ -376,7 +409,11 @@ def operate(db, model, args):
     elif args.late_context and "cohort" not in report(db):
         if db.execute("SELECT digest FROM runtime").fetchone()[0] != inference_digest():
             raise ValueError("Cambió el código de inferencia de la reserva")
-        prematch_context.late_cycle(db, Source(), model, args.limit)
+        if "context_trial" in model:
+            with reference() as baseline:
+                prematch_context.late_cycle(db, Source(), model, args.limit, baseline=baseline)
+        else:
+            prematch_context.late_cycle(db, Source(), model, args.limit)
     return report(db)
 
 
@@ -402,4 +439,11 @@ if __name__ == "__main__":
                 with closing(sqlite3.connect(path)) as next_db:
                     child = successor(db, next_db)
                     status["next"] = operate(next_db, child, args)
+                    if status["next"].get("learning") and "cohort" in status["next"]:
+                        from training.context_trial import freeze
+                        trial_path = DATABASE.with_suffix(".context.db")
+                        if trial_path.exists() or args.capture:
+                            with closing(sqlite3.connect(trial_path)) as trial:
+                                contextual = freeze(db, next_db, trial)
+                                status["context_trial"] = operate(trial, contextual, args)
         print(json.dumps(status, indent=2))

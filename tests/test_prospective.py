@@ -53,6 +53,32 @@ class ProspectiveTests(unittest.TestCase):
         self.assertEqual(report["b"]["missing_base"], 1)
         self.assertNotIn("experimental", report["b"])
 
+    def test_context_trial_uses_one_timestamp_for_all_three_arms(self):
+        from training import context_scoring, prematch_context
+        self.model["context_trial"] = {}
+        prospective.register(self.db, [self.fixture()], self.now)
+        initial = dict(control=[.6,.2,.2], candidate=[.5,.3,.2])
+        late = dict(control=[.1,.2,.7], candidate=[.2,.2,.6])
+        def select():
+            rows, controls = context_scoring.select(self.db, prospective.eligible_rows(self.db))
+            return (json.loads(rows[0][2]), json.loads(rows[0][3]), controls[1])
+        def snapshot(*args):
+            return {"schema": 1, "x": [1.]}
+        with patch.object(prematch_context, "describe", side_effect=snapshot), \
+                patch.object(context_scoring, "score", side_effect=[initial,late]):
+            self.assertTrue(self.record(self.now+1))
+            self.assertEqual(select(), ([.6,.2,.2], [.5,.3,.2], ("initial",[.6,.2,.2])))
+            self.winner.update(home=.2, draw=.4, away=.4)
+            with patch.object(prospective.time, "time", return_value=self.kickoff-350), \
+                    patch.object(prospective.ensemble, "forecast", return_value={"models": 6}):
+                for _ in range(2):
+                    prematch_context.late_cycle(self.db, self.source, self.model, 10, baseline=self.baseline)
+            self.assertEqual(select(), ([.2,.4,.4], [.2,.2,.6], ("late",[.1,.2,.7])))
+            self.assertEqual(self.baseline.simulate_match.call_count, 2)
+        with self.db:
+            self.db.execute("UPDATE prematch_context SET observed=? WHERE phase='late'", (self.kickoff,))
+        self.assertEqual(select(), ([.6,.2,.2], [.5,.3,.2], ("initial",[.6,.2,.2])))
+
     def test_reservation_and_prediction_are_frozen(self):
         prospective.register(self.db, [self.fixture(), self.fixture(2, self.now),
                                        self.fixture(3, status="inprogress")], self.now)
@@ -128,6 +154,19 @@ class ProspectiveTests(unittest.TestCase):
         report = prospective.report(self.db)
         self.assertEqual((report["baseline"], report["candidate"], report["paired"]), (1, 0, 0))
         self.assertEqual(report["verified"], 1)
+
+    def test_shadow_protocol_cannot_replace_the_incumbent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder)/"shadow.json"
+            candidate.write_text(json.dumps(dict(self.model, context_trial={})))
+            database = candidate.with_suffix(".db")
+            db = sqlite3.connect(database)
+            try:
+                prospective.initialize(db, candidate)
+            finally:
+                db.close()
+            with patch.object(prospective, "report", return_value={"passed": True}):
+                self.assertFalse(prospective.approved(candidate, database))
 
     @patch("training.prospective.time.time", return_value=1900000000)
     def test_promotion_requires_matching_incumbent_and_exact_forward_evidence(self, clock):
