@@ -62,6 +62,42 @@ class ProgressiveTests(unittest.TestCase):
         self.close()
         self.assertIsNone(self.db.execute("SELECT * FROM learning").fetchone())
 
+    def test_context_training_never_reads_open_results(self):
+        from training.context_candidate import develop
+        self.seed(500)
+        queries = []
+        self.db.set_trace_callback(queries.append)
+        with self.assertRaisesRegex(ValueError, "abierta"):
+            develop(self.db)
+        self.assertEqual(len(queries), 1)
+        self.assertIn("FROM learning", queries[0])
+
+    def test_context_training_uses_same_phase_and_delayed_verification_embargo(self):
+        from training.context_candidate import develop
+        from tests.test_context_features import payload
+        self.seed(500)
+        context = payload()
+        context["x"] = self.x[0].tolist()
+        with self.db:
+            self.db.execute("UPDATE prematch_context SET payload=? WHERE phase='late'",
+                            (json.dumps(context),))
+            self.db.execute("UPDATE prematch_context SET observed=? WHERE phase='late' AND id=1",
+                            (self.start+1,))
+            self.db.execute("UPDATE verified_at SET observed=? WHERE id=2", (self.now-1,))
+        self.close()
+        with patch("training.context_candidate.time.time", return_value=self.now+1):
+            report = develop(self.db)
+            self.assertEqual(report["status"], "development_only")
+            self.assertEqual(report["late"], 499)
+            self.assertEqual(report["embargo"], 1)
+            self.assertEqual(report["training"], 299)
+            self.assertEqual(report["diagnostic"]["reference"]["n"], 200)
+            self.assertEqual(report["diagnostic"]["contextual"]["n"], 200)
+            json.dumps(report, allow_nan=False)
+            self.db.execute("UPDATE predictions SET candidate='[0,1,0]' WHERE id=1")
+            with self.assertRaisesRegex(ValueError, "reproduce"):
+                develop(self.db)
+
     def test_closure_is_idempotent_and_excludes_late_and_future_information(self):
         self.seed(600)
         with self.db:
