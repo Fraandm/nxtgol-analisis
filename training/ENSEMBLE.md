@@ -17,6 +17,23 @@ Con las dependencias de entrenamiento, `python -m training.check_strength` compa
 
 Se probaron varias variantes en desarrollo, con un 80 % de las filas anteriores destinado a entrenamiento y el resto a ajuste por fechas. El último bloque reproduce los cortes del exportador para entrenamiento, ajuste y calibración. Hubo 528 victorias visitantes. La detección bajó del 60,04 % al 59,28 %. Fuerza relativa en solitario logró 55,09 % de acierto global y 291/537 elecciones visitantes correctas. El conjunto no lo superó y no se promovió. Frente al titular experimental también se exige no empeorar precisión, F1 ni Brier de visitante. Estos resultados no comparan contra el motor principal 2.1.2.
 
+### Ensayo histórico de empate y victoria visitante en dos pasos
+
+`python -m training.check_two_stage` compara la mezcla adaptativa de seis componentes con una que añade dos regresiones enlazadas. La primera estima el empate y la segunda estima la victoria visitante condicionada a que haya ganador. Las dos mezclas usan las mismas filas, fechas, especialistas regionales y calibración. Se excluyen los tres campos de alineaciones en ambos brazos porque los archivos históricos no demuestran cuándo se conocieron. Las valoraciones Elo se congelan al inicio de cada bloque de prueba. No se exportan modelos ni se abre la reserva prospectiva.
+
+El desarrollo agrupa tres bloques sucesivos del 01/01 al 06/12/2025, con 4.333 partidos de 16 competiciones. El bloque del 07/12/2025 al 07/11/2026 ya se había utilizado. Una variante exploratoria posterior reajusta solo las probabilidades de empate con los días de confianza anteriores a cada bloque. Conserva la razón entre las probabilidades de victoria local y visitante.
+
+| Bloque | Variante | Acierto | Brier | Pérdida log. | Detección visitante | Brier empate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Desarrollo | Control | 50,15 % | 0,60415 | 1,00958 | 41,90 % | 0,18762 |
+| Desarrollo | Dos pasos | 50,31 % | 0,60393 | 1,00930 | 42,30 % | 0,18770 |
+| Desarrollo | Dos pasos recalibrado | 50,31 % | 0,60392 | 1,00930 | 42,30 % | 0,18771 |
+| Histórico, 1.670 | Control | 53,77 % | 0,58179 | 0,97954 | 55,49 % | 0,17694 |
+| Histórico, 1.670 | Dos pasos | 53,71 % | 0,58134 | 0,97896 | 54,74 % | 0,17682 |
+| Histórico, 1.670 | Dos pasos recalibrado | 53,71 % | 0,58114 | 0,97854 | 54,74 % | 0,17675 |
+
+Se descarta la promoción. Los siete aciertos netos adicionales en desarrollo tienen un intervalo del 95 % de −0,09 a +0,42 puntos porcentuales por remuestreo de días. En el último bloque se pierde un acierto. El control sumó 399,12 empates esperados frente a 391 reales, aunque nunca eligió empate como opción principal. El especialista sin recalibrar sumó 398,66 y tampoco eligió empate. Recalibrar cambió el sesgo de +0,49 a −0,69 puntos frente al control. Conviene mejorar la capacidad de distinguir partidos propensos al empate antes de ajustar su frecuencia global.
+
 ## Ponderación adaptativa y validación prospectiva
 
 Con `python -m training.check_strength --adaptive` se comparan las tres arquitecturas con las mismas fechas. Los pesos de los seis componentes parten del especialista de cada competición y se ajustan por antecedentes disponibles, señales de plantilla, Elo, descanso, congestión y fuerza reciente. Una alineación sin bajas y con dos valores de mercado idénticos puede confundirse con una alineación desconocida. El calibrador regulariza temperatura y sesgos de empate y visitante. Se ajusta con las primeras jornadas de calibración y se reserva el resto para estimar confianza.
