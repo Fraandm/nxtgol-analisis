@@ -39,6 +39,21 @@ La captura desde el 22/12/2026 usa el código de simulación y los módulos de l
 - `./training/register_prospective_task.ps1` registra una tarea local de Windows durante 90 días a las 02:15, 08:15, 14:15 y 20:15 locales. Requiere el entorno del proyecto, Git, red y sesión disponible. El comando de registro evita sustituir una tarea existente. Se puede desactivar con `Disable-ScheduledTask -TaskName NxtGol-Prospectiva-Adaptativa`.
 - Se cierra al final del primer día UTC en que se cumplen simultáneamente los mínimos de 500 pares, diez días y dos competiciones. Los partidos pendientes de ese periodo impiden el cierre. El intervalo del 95 % para la diferencia de acierto se calcula remuestreando jornadas UTC completas 2.000 veces. Se exige cobertura de la base para toda la cohorte, al menos diez días y dos competiciones, mejor acierto, Brier y pérdida logarítmica en los pares y en el conjunto con respaldo, sin deterioro de precisión, F1 ni Brier visitante ni de Brier de empate en los pares. Las métricas se mantienen ocultas antes del cierre. El umbral de 500 no demuestra por sí solo una mejora sostenida.
 
+Mientras siga abierta la última jornada UTC, el informe devuelve `waiting_day_end` sin métricas y la promoción queda bloqueada. Se siguen capturando previas pendientes de ese día. Al cierre, `by_league` incluye incluso competiciones sin pares. Para cada liga, `actual`, `predictions`, `correct` y `expected` siguen el orden local, empate, visitante. Son diagnósticos de cobertura y calibración. No se eligen ligas retrospectivamente para mejorar el acierto.
+
+### Control histórico separado del 17 de diciembre de 2026
+
+El 26/12 se comprobaron la huella de `club_forward_20261217.sha256`, los horarios previos, los equipos y 39 resultados definitivos. Se usaron `read()` y `outcomes()` de `training.score_club`. Brier es la suma de los tres errores cuadráticos, promediada por partido.
+
+| Variante congelada | Aciertos | Brier | Pérdida logarítmica |
+| --- | ---: | ---: | ---: |
+| v212 | 26/39 | 0,50952 | 0,87681 |
+| strength | 27/39 | 0,45857 | 0,80317 |
+| scores | 25/39 | 0,50703 | 0,87133 |
+| history | 26/39 | 0,48502 | 0,84140 |
+
+Hubo 20 victorias locales, 6 empates y 13 visitantes. La variante de fuerza relativa acertó un local adicional. Tanto esta variante como la referencia detectaron 7 victorias visitantes y ningún empate. Es una muestra pequeña y ya evaluada. No cuenta para los 500 partidos de la reserva adaptativa.
+
 ### Contexto previo para aprendizaje posterior
 
 La tabla local `prematch_context` separa las variables registradas al generar la previa (`initial`) de una segunda observación (`late`). La primera captura conserva el vector usado por el modelo y verifica que reproduzca el 1X2 cuando hay candidato. Si falla la verificación queda un error en lugar del vector y se conserva el pronóstico. Las primeras 20 previas del 22 y 23 de diciembre se registraron antes de añadir esta tabla. No se rellenan retrospectivamente.
