@@ -41,6 +41,18 @@ class ProspectiveTests(unittest.TestCase):
             return prospective.record(self.db, self.source, self.baseline,
                                       self.model, 1, self.kickoff)
 
+    def test_league_diagnostics_keep_uncovered_and_distinguish_draws(self):
+        base, model = "[0.3,0.2,0.5]", "[0.2,0.6,0.2]"
+        rows = [(1, 0, base, model, 2, 2), (2, 0, base, model, 1, 2),
+                (3, 0, base, None, 0, 0), (4, 0, None, None, 1, 0)]
+        report = prospective.cohort_diagnostics(rows, {1:"a",2:"a",3:"a",4:"b"})
+        self.assertEqual(report["a"]["coverage"], 2/3)
+        self.assertEqual(report["a"]["actual"], [0,1,1])
+        self.assertEqual(report["a"]["reference"]["correct"], [0,0,1])
+        self.assertEqual(report["a"]["experimental"]["predictions"], [0,2,0])
+        self.assertEqual(report["b"]["missing_base"], 1)
+        self.assertNotIn("experimental", report["b"])
+
     def test_reservation_and_prediction_are_frozen(self):
         prospective.register(self.db, [self.fixture(), self.fixture(2, self.now),
                                        self.fixture(3, status="inprogress")], self.now)
@@ -196,6 +208,7 @@ class ProspectiveTests(unittest.TestCase):
         self.assertTrue(waiting["waiting_day_end"])
         self.assertFalse(waiting["passed"])
         self.assertNotIn("experimental", waiting)
+        self.assertNotIn("by_league", waiting)
         self.assertNotIn("cohort", waiting)
         clock.return_value = cutoff
         report = prospective.report(self.db)

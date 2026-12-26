@@ -216,6 +216,32 @@ def compare_calibration(db, common, y, candidate, digest):
                 and candidate["draw_brier"] <= previous["draw_brier"])
 
 
+def cohort_diagnostics(cohort, leagues):
+    """Describe every eligible fixture, including leagues without a single pair."""
+    groups = defaultdict(list)
+    for row in cohort:
+        groups[leagues[row[0]]].append(row)
+    breakdown = {}
+    for league, rows in groups.items():
+        pairs = [row for row in rows if row[2] and row[3]]
+        entry = dict(eligible=len(rows), paired=len(pairs), coverage=len(pairs)/len(rows),
+                     missing_base=sum(not row[2] for row in rows))
+        if pairs:
+            y = np.array([0 if h > a else 1 if h == a else 2 for *_, h, a in pairs])
+            entry["actual"] = np.bincount(y, minlength=3).tolist()
+            for label, column in (("reference", 2), ("experimental", 3)):
+                probs = np.array([json.loads(row[column]) for row in pairs])
+                picks = probs.argmax(axis=1)
+                entry[label] = dict(
+                    predictions=np.bincount(picks, minlength=3).tolist(),
+                    correct=np.bincount(y[picks == y], minlength=3).tolist(),
+                    expected=probs.sum(axis=0).tolist(),
+                    **metrics(probs, y),
+                )
+        breakdown[league] = entry
+    return breakdown
+
+
 def report(db):
     rows = eligible_rows(db)
     exclusions = dict(db.execute("SELECT reason,count(*) FROM voided GROUP BY reason"))
@@ -277,6 +303,7 @@ def report(db):
         deltas[r[1] // 86400].append(diff)
     final_day = datetime.fromtimestamp(end * 86400, timezone.utc).date().isoformat()
     result.update(cohort=len(cohort), coverage=len(common)/len(cohort),
+                  by_league=cohort_diagnostics(cohort, leagues_by_id),
                   until=final_day, accuracy_delta_ci95=_accuracy_interval(deltas, len(common)),
                   days=days, leagues=leagues,
                   operational=dict(reference=full_base, with_fallback=deployed,
