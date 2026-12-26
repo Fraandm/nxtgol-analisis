@@ -251,6 +251,11 @@ def report(db):
         return result
     # Close at the first qualifying UTC day, including every fixture on that day.
     cohort = [r for r in rows if r[1] // 86400 <= end]
+    cutoff = (end + 1) * 86400
+    if time.time() < cutoff:
+        result.update(waiting_day_end=True, cutoff_utc=cutoff,
+                      waiting_results=any(r[4] is None for r in cohort))
+        return result
     if any(r[4] is None for r in cohort):
         result["waiting_results"] = True
         return result
@@ -299,16 +304,20 @@ def cycle(db, source, model, limit):
         from training.progressive import close
         close(db)
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.fromtimestamp(time.time(), timezone.utc)
     verify(db, source, time.time())
     progress = report(db)
     if "cohort" in progress:
         from training.progressive import close
         close(db)
         return
-    if progress.get("waiting_results"):
+    # Before midnight a later fixture on the same day still needs its preview.
+    cutoff = progress.get("cutoff_utc")
+    if progress.get("waiting_results") and cutoff is None:
         return
     for offset in range(4):
+        if cutoff is not None and (now + timedelta(days=offset)).timestamp() >= cutoff:
+            break
         day = (now + timedelta(days=offset)).date().isoformat()
         if day >= START and ensemble.day(day) > model["until"]:
             try:
@@ -319,8 +328,9 @@ def cycle(db, source, model, limit):
             register(db, fixtures, time.time(), day=day, failures=source.failed_tournaments)
     pending = db.execute("""
         SELECT f.id,f.kickoff FROM fixtures f LEFT JOIN predictions p ON p.id=f.id
-        WHERE p.id IS NULL AND f.kickoff > ? ORDER BY f.kickoff,f.id LIMIT ?
-    """, (time.time(), limit)).fetchall()
+        WHERE p.id IS NULL AND f.kickoff > ? AND (? IS NULL OR f.kickoff < ?)
+        ORDER BY f.kickoff,f.id LIMIT ?
+    """, (time.time(), cutoff, cutoff, limit)).fetchall()
     if pending:
         with reference() as baseline:
             for event, kickoff in pending:

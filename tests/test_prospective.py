@@ -117,7 +117,8 @@ class ProspectiveTests(unittest.TestCase):
         self.assertEqual((report["baseline"], report["candidate"], report["paired"]), (1, 0, 0))
         self.assertEqual(report["verified"], 1)
 
-    def test_promotion_requires_matching_incumbent_and_exact_forward_evidence(self):
+    @patch("training.prospective.time.time", return_value=1900000000)
+    def test_promotion_requires_matching_incumbent_and_exact_forward_evidence(self, clock):
         with tempfile.TemporaryDirectory() as folder:
             active = Path(folder)/"ensemble.json"
             pending = active.with_suffix(".pending.json")
@@ -145,11 +146,17 @@ class ProspectiveTests(unittest.TestCase):
             active.write_bytes(b'{"different":true}')
             self.assertFalse(promote_pending(active, audit, pending))
             active.write_bytes(b'{"old":true}')
+            cutoff = (self.kickoff // 86400 + 10) * 86400
+            clock.return_value = cutoff - 1
+            self.assertFalse(promote_pending(active, audit, pending))
+            self.assertTrue(pending.exists())
+            clock.return_value = cutoff
             self.assertTrue(promote_pending(active, audit, pending))
             self.assertEqual(active.read_bytes(), self.artifact.read_bytes())
             self.assertFalse(promote_pending(active, audit, pending))
 
-    def test_cohort_at_threshold_waits_for_all_same_day_results(self):
+    @patch("training.prospective.time.time", return_value=1900000000)
+    def test_cohort_at_threshold_waits_for_all_same_day_results(self, clock):
         prospective.register(self.db, [
             dict(self.fixture(event, self.kickoff+min(9, event//50)*86400), league=str(event % 4))
             for event in range(1, 502)], self.now)
@@ -170,8 +177,27 @@ class ProspectiveTests(unittest.TestCase):
         report = prospective.report(self.db)
         self.assertEqual(report["paired"], 500)
         self.assertTrue(report["waiting_results"])
+        cutoff = (self.kickoff // 86400 + 10) * 86400
+        clock.return_value = cutoff - 7200
+        prospective.register(self.db, [self.fixture(502, cutoff-3600),
+                                       self.fixture(503, cutoff+3600)], clock.return_value)
+        self.source.schedule.return_value = []
+        self.source.failed_tournaments = []
+        self.source.result.return_value = None
+        with patch.object(prospective, "reference"), patch.object(prospective, "record") as record:
+            prospective.cycle(self.db, self.source, {"until": 0}, 10)
+        self.source.schedule.assert_called_once()
+        self.assertEqual([call.args[4] for call in record.call_args_list], [502])
         with self.db:
+            self.db.execute("INSERT INTO voided VALUES(502,?, 'cancelled', NULL)", (clock.return_value,))
             self.db.execute("INSERT INTO results VALUES(501,0,1)")
+        clock.return_value = cutoff - 1
+        waiting = prospective.report(self.db)
+        self.assertTrue(waiting["waiting_day_end"])
+        self.assertFalse(waiting["passed"])
+        self.assertNotIn("experimental", waiting)
+        self.assertNotIn("cohort", waiting)
+        clock.return_value = cutoff
         report = prospective.report(self.db)
         self.assertEqual(report["cohort"], 501)
         self.assertEqual(report["accuracy_delta_ci95"], [0., 0.])

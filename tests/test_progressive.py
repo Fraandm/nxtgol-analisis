@@ -107,7 +107,8 @@ class ProgressiveTests(unittest.TestCase):
             self.close()
         self.assertIsNone(self.db.execute("SELECT * FROM learning").fetchone())
 
-    def test_calibration_control_needs_all_simultaneous_pairs(self):
+    @patch("training.prospective.time.time", return_value=1900000000)
+    def test_calibration_control_needs_all_simultaneous_pairs(self, clock):
         self.seed(500)
         self.model["calibration_control"] = {"parent":"original"}
         encoded = json.dumps({"control":{"parent":"original","probabilities":[.5,.25,.25]}})
