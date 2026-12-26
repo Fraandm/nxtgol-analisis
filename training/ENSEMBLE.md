@@ -66,7 +66,7 @@ La observación tardía nunca sustituye las variables originales ni modifica la 
 
 ### Candidato contextual aislado
 
-`training.context_candidate` trabaja exclusivamente con un manifiesto de aprendizaje ya cerrado. No se importa desde la aplicación ni las tareas de captura. Para generar un artefacto local de desarrollo después del cierre:
+`training.context_candidate` trabaja exclusivamente con un manifiesto de aprendizaje ya cerrado. La aplicación no lo carga. Para generar un artefacto local de desarrollo después del cierre:
 
 ```powershell
 python -m training.context_candidate --database training/data/prospective_adaptive.db --output "$env:TEMP\nxtgol-context-development.json"
@@ -84,9 +84,17 @@ La tarea de captura espera al cierre de la cohorte y al final de su última jorn
 
 El candidato de laboratorio reproduce primero las predicciones originales. Conserva componentes y pesos, retira el ajuste anterior y estima temperatura y sesgos sobre la mezcla sin calibrar. Las primeras dos terceras partes de las observaciones se destinan al ajuste, desplazando el día completo del corte al bloque de confianza. Se necesitan 60 observaciones de ajuste con ocho por clase y 30 de confianza. Los resultados de la reserva cerrada nunca validan este candidato.
 
-Para la reserva predeterminada, las tareas existentes pueden iniciar una segunda evaluación en `training/data/prospective_adaptive.next.db`. Quedan fuera todos los identificadores de la reserva inicial y las jornadas hasta la fecha UTC de aprendizaje inclusive. El informe `python -m training.prospective` muestra `learning` y, al iniciar esa evaluación, `next`. La sucesión automática se limita a esta segunda reserva y depende de la vigencia de las tareas. La segunda evaluación compara simultáneamente con la 2.1.2 y con la calibración anterior. Antes del inicio registra las tres probabilidades del calibrador anterior sobre el mismo vector de entrada y con los mismos pesos. Tras el cierre exige el control completo de todos los pares, con al menos 500 partidos. Si falta un control, se mezclan versiones o su fecha difiere de la captura original, se bloquea la promoción. Se informa del intervalo de la diferencia de acierto remuestreando días UTC completos.
+Para la reserva predeterminada, las tareas existentes pueden iniciar una segunda evaluación en `training/data/prospective_adaptive.next.db`. Quedan fuera todos los identificadores de la reserva inicial y las jornadas hasta la fecha UTC de aprendizaje inclusive. El informe `python -m training.prospective` muestra `learning` y, al iniciar esa evaluación, `next`. La continuidad de la captura depende de la vigencia de las tareas programadas. La segunda evaluación compara simultáneamente con la 2.1.2 y con la calibración anterior. Antes del inicio registra las tres probabilidades del calibrador anterior sobre el mismo vector de entrada y con los mismos pesos. Tras el cierre exige el control completo de todos los pares, con al menos 500 partidos. Si falta un control, se mezclan versiones o su fecha difiere de la captura original, se bloquea la promoción. Se informa del intervalo de la diferencia de acierto remuestreando días UTC completos.
 
 Para inspeccionar el artefacto tras el cierre se puede usar `python -m training.progressive --export dist/experimental/recalibrado.json`. La exportación comprueba la huella y requiere una ruta libre. No reemplaza el motor vigente ni autoriza una publicación.
+
+### Tercera reserva contextual
+
+Tras cerrar la segunda reserva, la próxima captura predeterminada puede inicializar `training/data/prospective_adaptive.context.db`. El modelo contextual se ajusta una vez sobre la primera reserva cerrada. La segunda solo aporta su identidad, su fecha de cierre y exclusiones. Se comprueba el vínculo entre modelos, se excluyen todos los partidos previamente registrados y se admiten únicamente jornadas UTC posteriores a la congelación. Cambiar el código contextual o las exclusiones bloquea la reanudación.
+
+En cada captura se registran juntas las probabilidades de la 2.1.2, del control adaptativo original y del candidato contextual. El informe elige el último trío válido, dentro de los 5 a 75 minutos anteriores al inicio, o el trío inicial completo. No combina fases. La diferencia entre el control y el candidato mide el efecto del ajuste contextual sobre la misma información.
+
+El apartado `context_trial` del informe predeterminado exige 500 pares nuevos, diez jornadas UTC, dos competiciones y cierre del último día con marcadores verificados. Para superar el ensayo se requiere cobertura completa, mejora en acierto, Brier y pérdida logarítmica frente a ambas referencias, y las salvaguardas de visitante y empate. El resultado es exclusivamente experimental. No habilita `--promote`, no publica versiones y no inicia una cuarta reserva.
 
 ## Ejecución
 
